@@ -444,6 +444,11 @@ int main()
             const char *docs = app.user_folder(GP_FOLDER_DOCUMENTS);
             const char *home = app.user_folder(GP_FOLDER_HOME);
             ed->effects_folder = std::string(docs ? docs : home ? home : ".") + "/ppedit";
+            if (const char *data = app.data_folder("ppedit"))
+            {
+                ed->settings_path = std::string(data) + "/settings.json";
+                ed->settings = load_settings(ed->settings_path);
+            }
 
             gp_text_input_options path { };
             path.text = "effect.json";

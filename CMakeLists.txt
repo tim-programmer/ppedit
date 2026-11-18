@@ -55,7 +55,7 @@ target_include_directories(pprender PUBLIC src/render)
 target_link_libraries(pprender PUBLIC ppruntime)
 
 add_executable(ppedit src/editor/main.cpp src/editor/panel.cpp src/editor/mesh_import.cpp
-  src/editor/preview.cpp)
+  src/editor/preview.cpp src/editor/settings.cpp)
 target_link_libraries(ppedit PRIVATE pprender gpuic::gpuic assimp nlohmann_json::nlohmann_json)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

@@ -305,7 +305,9 @@ next starts. The C prototype stays runnable until step 6 replaces it, then it is
     is added unless the name ends in it, as dialogs do not add it; loading, it is tried when the
     file as named is not there), an absolute one goes where it says. Effect Save and
     Load, mesh import and an emitter's texture each get a dialog (filtered to their file types)
-    that starts there (or Documents, before the first save). Checked with gpuic's simulated
+    that starts there (or Documents, before the first save); once one has chosen a file, the
+    next dialog for that kind of file (effects, meshes, textures) starts in its folder instead,
+    remembered between runs in the app's data folder (`settings.json`). Checked with gpuic's simulated
     dialogs: the editor has no test suite of its own.
 
 11. **The editor plays the game's part.** Effects are moved by a game (Game API), so the editor

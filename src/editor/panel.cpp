@@ -3,6 +3,7 @@
 #include "io.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <iterator>
 #include <type_traits>
@@ -45,16 +46,31 @@ void Panel::show(bool ok, const std::string &message, Ctx cx)
     cx.notify();
 }
 
-std::string Panel::dialog_start() const
+std::string Panel::dialog_start(const char *kind) const
 {
     namespace fs = std::filesystem;
     std::error_code e;
+    auto            last = ed->settings.last_folders.find(kind);
+    if (last != ed->settings.last_folders.end() && fs::is_directory(last->second, e))
+    {
+        return last->second;
+    }
     if (fs::is_directory(ed->effects_folder, e))
     {
         return ed->effects_folder;
     }
     fs::path parent = fs::path(ed->effects_folder).parent_path(); // Documents, or home
     return fs::is_directory(parent, e) ? parent.string() : fs::current_path(e).string();
+}
+
+void Panel::remember(const char *kind, const std::string &chosen)
+{
+    ed->settings.last_folders[kind] = std::filesystem::path(chosen).parent_path().string();
+    std::string err;
+    if (!ed->settings_path.empty() && !save_settings(ed->settings, ed->settings_path, err))
+    {
+        std::fprintf(stderr, "ppedit: error: %s\n", err.c_str()); // (the choice still works)
+    }
 }
 
 // A relative effect path is in the effects folder. Saving, the name ends in ".json" ("fire.v2"
@@ -428,13 +444,17 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity 
                         {
                             std::vector<size_t> at = self.path;
                             cx.open_file_dialog({ { "Images", "png;jpg;jpeg;tga;bmp;gif" } },
-                                self.dialog_start().c_str(), false,
+                                self.dialog_start("textures").c_str(), false,
                                 [at, index](Panel &self, Ctx cx, const FileChoice &c)
                                 {
-                                    if (c.error || c.count)
+                                    if (c.error)
                                     {
-                                        c.error ? self.show(false, c.error, cx)
-                                                : self.set_texture(cx, at, index, c.paths[0]);
+                                        self.show(false, c.error, cx);
+                                    }
+                                    else if (c.count)
+                                    {
+                                        self.remember("textures", c.paths[0]);
+                                        self.set_texture(cx, at, index, c.paths[0]);
                                     }
                                 });
                         }))
@@ -560,28 +580,36 @@ Element Panel::render(Ctx)
                     .on_click(
                         [](Panel &self, Ctx cx)
                         {
-                            std::string start = self.dialog_start() + "/untitled.json";
+                            std::string start = self.dialog_start("effects") + "/untitled.json";
                             cx.save_file_dialog({ { "Effects", "json" } }, start.c_str(),
                                 [](Panel &self, Ctx cx, const FileChoice &c)
                                 {
-                                    if (c.error || c.count)
+                                    if (c.error)
                                     {
-                                        c.error ? self.show(false, c.error, cx)
-                                                : self.save_effect(cx, c.paths[0]);
+                                        self.show(false, c.error, cx);
+                                    }
+                                    else if (c.count)
+                                    {
+                                        self.remember("effects", c.paths[0]);
+                                        self.save_effect(cx, c.paths[0]);
                                     }
                                 });
                         }))
             .child(small_button("Open...").on_click(
                 [](Panel &self, Ctx cx)
                 {
-                    cx.open_file_dialog({ { "Effects", "json" } }, self.dialog_start().c_str(),
-                        false,
+                    cx.open_file_dialog({ { "Effects", "json" } },
+                        self.dialog_start("effects").c_str(), false,
                         [](Panel &self, Ctx cx, const FileChoice &c)
                         {
-                            if (c.error || c.count)
+                            if (c.error)
                             {
-                                c.error ? self.show(false, c.error, cx)
-                                        : self.load_effect(cx, c.paths[0]);
+                                self.show(false, c.error, cx);
+                            }
+                            else if (c.count)
+                            {
+                                self.remember("effects", c.paths[0]);
+                                self.load_effect(cx, c.paths[0]);
                             }
                         });
                 })));
@@ -597,13 +625,17 @@ Element Panel::render(Ctx)
                         [](Panel &self, Ctx cx)
                         {
                             cx.open_file_dialog({ { "Meshes", "obj;fbx;gltf;glb" } },
-                                self.dialog_start().c_str(), false,
+                                self.dialog_start("meshes").c_str(), false,
                                 [](Panel &self, Ctx cx, const FileChoice &c)
                                 {
-                                    if (c.error || c.count)
+                                    if (c.error)
                                     {
-                                        c.error ? self.show(false, c.error, cx)
-                                                : self.import(cx, c.paths[0]);
+                                        self.show(false, c.error, cx);
+                                    }
+                                    else if (c.count)
+                                    {
+                                        self.remember("meshes", c.paths[0]);
+                                        self.import(cx, c.paths[0]);
                                     }
                                 });
                         })));

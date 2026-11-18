@@ -4,6 +4,7 @@
 
 #include "preview.hpp"
 #include "renderer.hpp"
+#include "settings.hpp"
 #include "system.hpp"
 
 #include <gpuic/gpuic.hpp>
@@ -41,6 +42,8 @@ struct Editor
     std::string error; // why the viewport cannot draw
 
     std::string effects_folder; // Documents/ppedit: where a relative effect path saves and loads
+    Settings    settings;       // kept between runs
+    std::string settings_path;  // in the app's data folder; empty: not kept
 
     std::vector<pp::Vec3> mesh; // the imported preview mesh: every mesh slot is filled with it
     void                  refill_meshes();
@@ -89,8 +92,10 @@ struct Panel
     void set_texture(
         gpuic::Ctx cx, const std::vector<size_t> &at, size_t index, const std::string &file);
     void show(bool ok, const std::string &message, gpuic::Ctx cx); // the status line
-    std::string
-    dialog_start() const; // a folder that exists: the effects folder, or Documents, or home
+    // Where a dialog for this kind of file ("effects", "meshes", "textures") starts: the folder
+    // the last one chose in, if it is still there, else the effects folder, Documents or home.
+    std::string dialog_start(const char *kind) const;
+    void        remember(const char *kind, const std::string &chosen); // its folder, kept
 };
 
 // Reads a mesh file's triangles (3 corners each) through assimp; false with a message when the
