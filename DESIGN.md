@@ -1,6 +1,6 @@
 # ppedit design
 
-Status: built: steps 1 to 13 of the implementation plan. Known limits are listed at the end.
+Status: built: steps 1 to 14 of the implementation plan. Known limits are listed at the end.
 
 ## Goals
 
@@ -365,6 +365,12 @@ next starts. The C prototype stays runnable until step 6 replaces it, then it is
     moves the opened effect as before; a linked one set to Fly takes its speed, without coming
     back. The fireball examples become one chain: `wand_sparks` -(cast)-> `firebolt` -(hit)->
     `fire_impact`. Tests: each trigger, offset, inherit, finish, a loop, the cap, a missing file.
+
+14. **Editor undo.** Undo and redo of changes to the opened effect's definition: Undo and Redo
+    at the top of the panel, ctrl-z and ctrl-shift-z (or ctrl-y) anywhere but a text field
+    (which undoes its own text). A step is a change that altered the definition, so preview
+    settings are not steps; a whole drag-scrub is one. Up to 200 steps; opening an effect starts
+    afresh. Checked with a probe (the editor has no test suite).
 
 Not planned: Vulkan, other camera axes, batched `apply`, ribbon trails. Each waits for a need.
 

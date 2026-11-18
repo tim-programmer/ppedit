@@ -557,6 +557,31 @@ int main()
             p.texture_input = gp_text_input_new(app, &path);
             Entity<Panel> panel = app.new_view<Panel>(std::move(p));
             ed->panel = panel.id;
+            Panel *pn = app.get(panel);
+            pn->fresh_history();
+
+            // undo anywhere but a text field, whose own ctrl-z binding (a deeper context) wins
+            gp_bind_key(app, "ctrl-z", "ppedit::undo", nullptr);
+            gp_bind_key(app, "ctrl-shift-z", "ppedit::redo", nullptr);
+            gp_bind_key(app, "ctrl-y", "ppedit::redo", nullptr);
+            gp_on_global_action(
+                app, "ppedit::undo",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Panel *p = static_cast<Panel *>(data);
+                    gp_ctx pc = gp_ctx_for(cx->app, p->ed->panel);
+                    p->undo(Ctx(&pc));
+                },
+                pn);
+            gp_on_global_action(
+                app, "ppedit::redo",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Panel *p = static_cast<Panel *>(data);
+                    gp_ctx pc = gp_ctx_for(cx->app, p->ed->panel);
+                    p->redo(Ctx(&pc));
+                },
+                pn);
 
             gp_custom_fns fns { };
             fns.init = [](void *d, const gp_gpu *gpu) { static_cast<Editor *>(d)->init(gpu); };

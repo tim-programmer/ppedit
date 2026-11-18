@@ -89,11 +89,22 @@ struct Panel
     std::vector<size_t> path; // emitter indexes from the root down to the child system edited
     size_t              selected = 0; // the emitter shown, in the system edited
     float               scrub_x = 0, scrub_start = 0;
-    std::string         status;
-    bool                status_is_error = false;
+
+    // Undo (DESIGN.md, step 14): what the definition was before each step, and after each undone
+    // one. `committed` is the definition as of the last step, to tell a real change from none.
+    std::vector<pp::ParticleSystemDef> undo_steps, redo_steps;
+    std::string                        committed; // (as JSON)
+    bool                               scrubbing = false, scrub_stepped = false;
+    void                               undo(gpuic::Ctx cx);
+    void                               redo(gpuic::Ctx cx);
+    void                               fresh_history();         // the definition as it is: no steps
+    void        restore(gpuic::Ctx cx, size_t emitters_before); // after an undo or redo
+    std::string status;
+    bool        status_is_error = false;
 
     gpuic::Element         render(gpuic::Ctx cx);
     void                   changed(gpuic::Ctx cx); // the definition changed: apply it, show it
+    void                   apply(gpuic::Ctx cx);   // ... without making it a step (undo, redo)
     pp::ParticleSystemDef *edited();               // the system `path` leads to
 
     // What the File section and the texture row do, typed or from a dialog. `at` and `index` find

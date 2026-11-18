@@ -18,6 +18,77 @@ using Rows = std::vector<Element>;
 
 void Panel::changed(Ctx cx)
 {
+    apply(cx);
+    std::string now = pp::to_json(ed->def);
+    if (now == committed)
+    {
+        return; // (a preview setting, or a click that changed nothing: no step)
+    }
+    if (!scrubbing || !scrub_stepped) // (a drag-scrub is one step, however many moves)
+    {
+        pp::ParticleSystemDef before;
+        std::string           err;
+        if (pp::from_json(committed, before, err))
+        {
+            undo_steps.push_back(std::move(before));
+            if (undo_steps.size() > 200)
+            {
+                undo_steps.erase(undo_steps.begin());
+            }
+        }
+        scrub_stepped = scrubbing;
+    }
+    redo_steps.clear();
+    committed = std::move(now);
+}
+
+void Panel::fresh_history()
+{
+    undo_steps.clear();
+    redo_steps.clear();
+    committed = pp::to_json(ed->def);
+}
+
+// After an undo or redo: the definition is back as it was. Running emitters are matched to it by
+// place, so with emitters added or taken away the chain starts again (as removing one does).
+void Panel::restore(Ctx cx, size_t emitters_before)
+{
+    if (ed->def.emitters.size() != emitters_before)
+    {
+        ed->library.put(ed->key, ed->def);
+        ed->restart();
+    }
+    apply(cx);
+    committed = pp::to_json(ed->def);
+    scrub_stepped = false; // (an undo mid-scrub: the rest of the drag is a step of its own)
+}
+
+void Panel::undo(Ctx cx)
+{
+    if (undo_steps.empty())
+    {
+        return;
+    }
+    redo_steps.push_back(ed->def);
+    ed->def = std::move(undo_steps.back());
+    undo_steps.pop_back();
+    restore(cx, redo_steps.back().emitters.size());
+}
+
+void Panel::redo(Ctx cx)
+{
+    if (redo_steps.empty())
+    {
+        return;
+    }
+    undo_steps.push_back(ed->def);
+    ed->def = std::move(redo_steps.back());
+    redo_steps.pop_back();
+    restore(cx, undo_steps.back().emitters.size());
+}
+
+void Panel::apply(Ctx cx)
+{
     ed->library.put(ed->key, ed->def);
     ed->effect->apply(ed->key);
     if (pp::ParticleSystem *root = ed->root())
@@ -133,6 +204,7 @@ void Panel::load_effect(Ctx cx, const std::string &file)
         ed->preview = load_preview(p.string());
         ed->previews.clear();
         ed->restart();
+        fresh_history();
         path.clear();
         selected = 0;
     }
@@ -243,7 +315,10 @@ template <class T> static Element number(const char *label, T *v, float step, fl
                     {
                         self.scrub_x = ev.position.x;
                         self.scrub_start = static_cast<float>(*v);
+                        self.scrubbing = true;
+                        self.scrub_stepped = false;
                     })
+                .on_mouse_up([](Panel &self) { self.scrubbing = false; })
                 .on_drag(
                     [v, step, lo, hi](Panel &self, Ctx cx, const gp_mouse_event &ev)
                     {
@@ -597,6 +672,13 @@ Element Panel::render(Ctx)
     selected = def.emitters.empty() ? 0 : std::min(selected, def.emitters.size() - 1);
     Rows rows;
 
+    rows.push_back(div()
+            .flex_row()
+            .gap(6)
+            .child(small_button(gp_fmt("Undo (%zu)", undo_steps.size()))
+                    .on_click([](Panel &self, Ctx cx) { self.undo(cx); }))
+            .child(small_button(gp_fmt("Redo (%zu)", redo_steps.size()))
+                    .on_click([](Panel &self, Ctx cx) { self.redo(cx); })));
     rows.push_back(heading("File"));
     rows.push_back(div().child(raw(gp_child_view(file_input))));
     rows.push_back(div()
