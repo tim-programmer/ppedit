@@ -1,0 +1,48 @@
+{
+  "duration": 1,
+  "loop": false,
+  "emitters": [
+    {
+      "shape": "circle",
+      "radius": 175,
+      "surface": true,
+      "rate": 0,
+      "bursts": [{ "time": 0, "count": 260 }],
+      "speed": [0, 0],
+      "life": [0.4, 0.6],
+      "facing": "velocity",
+      "max_particles": 300,
+      "affectors": [
+        { "type": "attractor", "point": [0, 20, 0], "strength": 2000000, "min_distance": 30 },
+        { "type": "color_ramp", "ramp": [[0, [0.5, 1, 0.95, 1]], [1, [1, 1, 1, 0]]] },
+        { "type": "size_ramp", "ramp": [[0, 5], [1, 2]] }
+      ]
+    },
+    {
+      "offset": [0, 20, 0],
+      "rate": 0,
+      "bursts": [{ "time": 0.35, "count": 1 }],
+      "speed": [0, 0],
+      "life": [0.3, 0.3],
+      "max_particles": 2,
+      "affectors": [
+        { "type": "color_ramp", "ramp": [[0, [0.8, 1, 1, 1]], [1, [0.3, 0.9, 1, 0]]] },
+        { "type": "size_ramp", "ramp": [[0, 220], [1, 10]] }
+      ]
+    },
+    {
+      "offset": [0, 20, 0],
+      "rate": 0,
+      "bursts": [{ "time": 0.4, "count": 60 }],
+      "speed": [80, 200],
+      "spread": 30,
+      "life": [0.5, 0.9],
+      "max_particles": 80,
+      "affectors": [
+        { "type": "drag", "amount": 2 },
+        { "type": "color_ramp", "ramp": [[0, [0.6, 1, 0.95, 1]], [1, [0.2, 0.6, 1, 0]]] },
+        { "type": "size_ramp", "ramp": [[0, 5], [1, 1]] }
+      ]
+    }
+  ]
+}

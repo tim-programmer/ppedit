@@ -1,0 +1,51 @@
+{
+  "duration": 4,
+  "loop": true,
+  "links": [
+    { "when": "event", "event": "close", "start": "portal_close.json", "finish": true }
+  ],
+  "emitters": [
+    {
+      "offset": [0, 1, 0],
+      "rate": 0,
+      "bursts": [{ "time": 0, "count": 1 }],
+      "speed": [0, 0],
+      "life": [4.2, 4.2],
+      "facing": "flat",
+      "max_particles": 3,
+      "texture": { "path": "../textures/circle.png" },
+      "affectors": [
+        { "type": "color_ramp", "ramp": [[0, [0.35, 1, 0.9, 1]], [1, [0.35, 1, 0.9, 1]]] },
+        { "type": "size_ramp", "ramp": [[0, 350], [1, 350]] }
+      ]
+    },
+    {
+      "shape": "circle",
+      "radius": 170,
+      "surface": true,
+      "rate": 140,
+      "speed": [0, 10],
+      "spread": 180,
+      "life": [0.8, 1.2],
+      "max_particles": 300,
+      "affectors": [
+        { "type": "attractor", "point": [0, 20, 0], "strength": 250000, "min_distance": 30 },
+        { "type": "color_ramp", "ramp": [[0, [0.3, 0.9, 1, 0]], [0.3, [0.5, 1, 0.95, 1]], [1, [0.9, 1, 1, 0]]] },
+        { "type": "size_ramp", "ramp": [[0, 5], [1, 2]] }
+      ]
+    },
+    {
+      "shape": "circle",
+      "radius": 140,
+      "rate": 60,
+      "speed": [60, 120],
+      "spread": 4,
+      "life": [1, 2],
+      "max_particles": 200,
+      "affectors": [
+        { "type": "color_ramp", "ramp": [[0, [0.4, 1, 0.9, 0.8]], [1, [0.2, 0.6, 1, 0]]] },
+        { "type": "size_ramp", "ramp": [[0, 4], [1, 7]] }
+      ]
+    }
+  ]
+}

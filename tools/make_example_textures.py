@@ -105,9 +105,17 @@ def circle(n=512):
     return white(a)
 
 
+def ring(n=256):
+    """A soft ring: for shockwaves and pulses, flat on the ground."""
+    y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n - 0.5
+    d = np.sqrt(x * x + y * y) / 0.5
+    a = np.clip(1 - np.abs(d - 0.82) / 0.12, 0, 1) ** 1.5 + 0.25 * np.clip(1 - np.abs(d - 0.82) / 0.3, 0, 1)
+    return white(np.clip(a, 0, 1))
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    for name, img in (("flame", flame()), ("smoke", smoke()), ("runes", runes()), ("circle", circle())):
+    for name, img in (("flame", flame()), ("smoke", smoke()), ("runes", runes()), ("circle", circle()), ("ring", ring())):
         path = os.path.join(OUT, name + ".png")
         img.save(path, optimize=True)
         print(path, img.size)

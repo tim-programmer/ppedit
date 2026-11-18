@@ -1195,6 +1195,48 @@ static void test_examples(const std::string &dir)
                 stderr, "  %s: most %zu particles, finite %d\n", name.c_str(), most, finite);
         }
         CHECK(most > 0 && finite);
+
+        // as a chain: its links reach the effects they name (events fired after a second)
+        pp::Library lib;
+        bool        chained = lib.load(entry.path().string(), error);
+        CHECK(chained);
+        if (!chained)
+        {
+            std::fprintf(stderr, "  %s\n", error.c_str());
+            continue;
+        }
+        std::vector<std::string> started;
+        pp::Effect               fx(lib, pp::Library::key(entry.path().string()),
+            [&](pp::Effect::Running &r)
+            {
+                started.push_back(r.name);
+                for (const pp::EmitterDef &e : r.system->def().emitters)
+                {
+                    r.system->set_mesh(e.mesh_slot, box);
+                }
+            });
+        for (int i = 0; i < 120; i++) // 6 seconds
+        {
+            if (i == 20)
+            {
+                for (const std::string &event : lib.events())
+                {
+                    fx.trigger(event);
+                }
+            }
+            fx.update(pp::FixedStep::dt);
+        }
+        for (const pp::Link &l : def.links) // each link's own effect, not just any
+        {
+            std::string want = std::filesystem::path(l.start).stem().string();
+            bool        reached = std::find(started.begin(), started.end(), want) != started.end();
+            if (!reached)
+            {
+                std::fprintf(
+                    stderr, "  %s: its link to %s started nothing\n", name.c_str(), want.c_str());
+            }
+            CHECK(reached);
+        }
     }
     CHECK(effects >= 4);
 }
