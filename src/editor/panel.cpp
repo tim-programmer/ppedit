@@ -169,6 +169,16 @@ static std::filesystem::path effect_path(const Editor &ed, const std::string &fi
     return p;
 }
 
+// The file name box shows the effect now open: by name alone when it is in the effects folder
+// (where a name resolves), else in full.
+void Panel::show_file(Ctx cx, const std::filesystem::path &p)
+{
+    std::filesystem::path in
+        = p.lexically_relative(std::filesystem::path(ed->effects_folder).lexically_normal());
+    bool inside = !in.empty() && *in.begin() != "..";
+    gp_text_input_set_text(cx.raw(), file_input, (inside ? in : p).generic_string().c_str());
+}
+
 void Panel::save_effect(Ctx cx, const std::string &file)
 {
     std::filesystem::path p = effect_path(*ed, file, true);
@@ -186,6 +196,10 @@ void Panel::save_effect(Ctx cx, const std::string &file)
         }
         ed->key = k;
         ed->restart();
+    }
+    if (ok)
+    {
+        show_file(cx, p);
     }
     show(ok, ok ? "saved " + p.string() : err, cx);
 }
@@ -207,6 +221,10 @@ void Panel::load_effect(Ctx cx, const std::string &file)
         fresh_history();
         path.clear();
         selected = 0;
+    }
+    if (ok)
+    {
+        show_file(cx, p);
     }
     show(ok, ok ? "loaded " + p.string() : err, cx);
 }

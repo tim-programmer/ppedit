@@ -11,6 +11,7 @@
 
 #include <gpuic/gpuic.hpp>
 
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
@@ -110,6 +111,7 @@ struct Panel
     // What the File section and the texture row do, typed or from a dialog. `at` and `index` find
     // the emitter again: a dialog may answer after the definition changed (nothing, if it is gone).
     void save_effect(gpuic::Ctx cx, const std::string &file);
+    void show_file(gpuic::Ctx cx, const std::filesystem::path &p); // in the file name box
     void load_effect(gpuic::Ctx cx, const std::string &file);
     void import(gpuic::Ctx cx, const std::string &file);
     void add_link(gpuic::Ctx cx, const std::string &file); // an end link to that effect
