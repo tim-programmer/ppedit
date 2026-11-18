@@ -1,6 +1,6 @@
 # ppedit design
 
-Status: built: steps 1 to 9 of the implementation plan. Known limits are listed at the end.
+Status: built: steps 1 to 10 of the implementation plan. Known limits are listed at the end.
 
 ## Goals
 
@@ -295,6 +295,14 @@ next starts. The C prototype stays runnable until step 6 replaces it, then it is
 9. **Texture paths relative to the file** (see Definitions and instances): in `save` and `load`,
    child systems' emitters included. Tests: a saved file holds paths relative to its folder; loading
    gives back paths that open; a moved file finds its textures beside it; an absolute path stays.
+
+10. **File dialogs and the effects folder** (gpuic 1e14b29 has both). The editor keeps effects in
+    `Documents/ppedit`, made on the first save: a relative path saves and loads there (saving, ".json"
+    is added unless the name ends in it, as dialogs do not add it; loading, it is tried when the
+    file as named is not there), an absolute one goes where it says. Effect Save and
+    Load, mesh import and an emitter's texture each get a dialog (filtered to their file types)
+    that starts there (or Documents, before the first save). Checked with gpuic's simulated
+    dialogs: the editor has no test suite of its own.
 
 Not planned: Vulkan, other camera axes, batched `apply`, ribbon trails. Each waits for a need.
 

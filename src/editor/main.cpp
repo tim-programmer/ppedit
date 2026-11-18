@@ -360,6 +360,9 @@ int main()
             Entity<Editor> view = app.new_view<Editor>(default_system());
             Editor        *ed = app.get(view);
             ed->start = start;
+            const char *docs = app.user_folder(GP_FOLDER_DOCUMENTS);
+            const char *home = app.user_folder(GP_FOLDER_HOME);
+            ed->effects_folder = std::string(docs ? docs : home ? home : ".") + "/ppedit";
 
             gp_text_input_options path { };
             path.text = "effect.json";

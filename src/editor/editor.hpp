@@ -34,6 +34,8 @@ struct Editor
     bool        logged = false;
     std::string error; // why the viewport cannot draw
 
+    std::string effects_folder; // Documents/ppedit: where a relative effect path saves and loads
+
     std::vector<pp::Vec3> mesh; // the imported preview mesh: every mesh slot is filled with it
     void                  refill_meshes();
 
@@ -72,6 +74,17 @@ struct Panel
     gpuic::Element         render(gpuic::Ctx cx);
     void                   changed(gpuic::Ctx cx); // the definition changed: apply it, show it
     pp::ParticleSystemDef *edited();               // the system `path` leads to
+
+    // What the File section and the texture row do, typed or from a dialog. `at` and `index` find
+    // the emitter again: a dialog may answer after the definition changed (nothing, if it is gone).
+    void save_effect(gpuic::Ctx cx, const std::string &file);
+    void load_effect(gpuic::Ctx cx, const std::string &file);
+    void import(gpuic::Ctx cx, const std::string &file);
+    void set_texture(
+        gpuic::Ctx cx, const std::vector<size_t> &at, size_t index, const std::string &file);
+    void show(bool ok, const std::string &message, gpuic::Ctx cx); // the status line
+    std::string
+    dialog_start() const; // a folder that exists: the effects folder, or Documents, or home
 };
 
 // Reads a mesh file's triangles (3 corners each) through assimp; false with a message when the

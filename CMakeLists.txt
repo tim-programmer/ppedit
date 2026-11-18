@@ -14,7 +14,7 @@ set(GPUIC_DEPENDENCIES FETCH) # gpuic downloads everything it uses (its default,
 set(GPUIC_FONTCONFIG OFF)     # (system only: gpuic picks fonts itself without it)
 FetchContent_Declare(gpuic
   GIT_REPOSITORY https://github.com/tim-programmer/gpuic.git
-  GIT_TAG ff6023cc3cab75938ad3b0bd177aa1c0d7d36675)
+  GIT_TAG 1e14b29c24e7c410706c45b59ac8a104baa2534f)
 FetchContent_MakeAvailable(gpuic)
 FetchContent_Declare(json
   URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz

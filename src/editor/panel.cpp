@@ -3,6 +3,7 @@
 #include "io.hpp"
 
 #include <cmath>
+#include <filesystem>
 #include <iterator>
 #include <type_traits>
 #include <vector>
@@ -35,6 +36,108 @@ pp::ParticleSystemDef *Panel::edited()
         d = &d->emitters[path[n]].child_system[0];
     }
     return d;
+}
+
+void Panel::show(bool ok, const std::string &message, Ctx cx)
+{
+    status = message;
+    status_is_error = !ok;
+    cx.notify();
+}
+
+std::string Panel::dialog_start() const
+{
+    namespace fs = std::filesystem;
+    std::error_code e;
+    if (fs::is_directory(ed->effects_folder, e))
+    {
+        return ed->effects_folder;
+    }
+    fs::path parent = fs::path(ed->effects_folder).parent_path(); // Documents, or home
+    return fs::is_directory(parent, e) ? parent.string() : fs::current_path(e).string();
+}
+
+// A relative effect path is in the effects folder. Saving, the name ends in ".json" ("fire.v2"
+// saves as "fire.v2.json"); loading, the file as named, else with ".json" added if that exists.
+static std::filesystem::path effect_path(const Editor &ed, const std::string &file, bool saving)
+{
+    std::filesystem::path p(file);
+    if (p.is_relative())
+    {
+        p = std::filesystem::path(ed.effects_folder) / p;
+    }
+    p = p.lexically_normal();
+    std::filesystem::path with = p;
+    with += ".json";
+    std::error_code e;
+    if (saving ? p.extension() != ".json"
+               : !std::filesystem::exists(p, e) && std::filesystem::exists(with, e))
+    {
+        return with;
+    }
+    return p;
+}
+
+void Panel::save_effect(Ctx cx, const std::string &file)
+{
+    std::filesystem::path p = effect_path(*ed, file, true);
+    std::error_code       made;
+    std::filesystem::create_directories(p.parent_path(), made); // (the first save makes the folder)
+    std::string err;
+    bool        ok = pp::save(ed->def, p.string(), err);
+    show(ok, ok ? "saved " + p.string() : err, cx);
+}
+
+void Panel::load_effect(Ctx cx, const std::string &file)
+{
+    std::filesystem::path p = effect_path(*ed, file, false);
+    pp::ParticleSystemDef loaded;
+    std::string           err;
+    bool                  ok = pp::load(p.string(), loaded, err);
+    if (ok)
+    {
+        ed->system = pp::ParticleSystem(loaded);
+        ed->refill_meshes();
+        ed->def = ed->system.def();
+        path.clear();
+        selected = 0;
+    }
+    show(ok, ok ? "loaded " + p.string() : err, cx);
+}
+
+void Panel::import(Ctx cx, const std::string &file)
+{
+    std::vector<pp::Vec3> corners;
+    std::string           err;
+    bool                  ok = import_mesh(file, corners, err);
+    if (ok)
+    {
+        ed->mesh = std::move(corners);
+        ed->refill_meshes();
+    }
+    show(ok, ok ? gp_fmt("imported %zu triangles", ed->mesh.size() / 3) : err, cx);
+}
+
+void Panel::set_texture(
+    Ctx cx, const std::vector<size_t> &at, size_t index, const std::string &file)
+{
+    std::vector<size_t> now = path;
+    path = at;
+    pp::ParticleSystemDef *d = edited();
+    bool                   found = path == at && index < d->emitters.size();
+    path = now;
+    if (!found)
+    {
+        return; // (the emitter went while the dialog was up)
+    }
+    d->emitters[index].texture.path = file;
+    // a path that failed before is tried again (the file may be fixed now)
+    auto failed = ed->textures.find(file);
+    if (failed != ed->textures.end() && failed->second == 0)
+    {
+        ed->textures.erase(failed);
+    }
+    changed(cx);
 }
 
 static Element small_button(const char *label)
@@ -309,17 +412,27 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity 
             .gap(6)
             .child(div().w(250).child(raw(gp_child_view(texture_input))))
             .child(small_button("Set").on_click(
-                [e](Panel &self, Ctx cx)
+                [index](Panel &self, Ctx cx)
                 {
-                    e->texture.path = gp_text_input_text(cx.raw()->app, self.texture_input);
-                    // a path that failed before is tried again (the file may be fixed now)
-                    auto failed = self.ed->textures.find(e->texture.path);
-                    if (failed != self.ed->textures.end() && failed->second == 0)
-                    {
-                        self.ed->textures.erase(failed);
-                    }
-                    self.changed(cx);
+                    self.set_texture(cx, self.path, index,
+                        gp_text_input_text(cx.raw()->app, self.texture_input));
                 }))
+            .child(small_button("Browse...")
+                    .on_click(
+                        [index](Panel &self, Ctx cx)
+                        {
+                            std::vector<size_t> at = self.path;
+                            cx.open_file_dialog({ { "Images", "png;jpg;jpeg;tga;bmp;gif" } },
+                                self.dialog_start().c_str(), false,
+                                [at, index](Panel &self, Ctx cx, const FileChoice &c)
+                                {
+                                    if (c.error || c.count)
+                                    {
+                                        c.error ? self.show(false, c.error, cx)
+                                                : self.set_texture(cx, at, index, c.paths[0]);
+                                    }
+                                });
+                        }))
             .child(small_button("Clear").on_click(
                 [e](Panel &self, Ctx cx)
                 {
@@ -432,52 +545,63 @@ Element Panel::render(Ctx)
     rows.push_back(div().child(raw(gp_child_view(file_input))));
     rows.push_back(div()
             .flex_row()
+            .flex_wrap()
             .gap(6)
-            .child(small_button("Save").on_click(
+            .child(small_button("Save").on_click([](Panel &self, Ctx cx)
+                { self.save_effect(cx, gp_text_input_text(cx.raw()->app, self.file_input)); }))
+            .child(small_button("Load").on_click([](Panel &self, Ctx cx)
+                { self.load_effect(cx, gp_text_input_text(cx.raw()->app, self.file_input)); }))
+            .child(small_button("Save as...")
+                    .on_click(
+                        [](Panel &self, Ctx cx)
+                        {
+                            std::string start = self.dialog_start() + "/untitled.json";
+                            cx.save_file_dialog({ { "Effects", "json" } }, start.c_str(),
+                                [](Panel &self, Ctx cx, const FileChoice &c)
+                                {
+                                    if (c.error || c.count)
+                                    {
+                                        c.error ? self.show(false, c.error, cx)
+                                                : self.save_effect(cx, c.paths[0]);
+                                    }
+                                });
+                        }))
+            .child(small_button("Open...").on_click(
                 [](Panel &self, Ctx cx)
                 {
-                    std::string file = gp_text_input_text(cx.raw()->app, self.file_input), err;
-                    bool        ok = pp::save(self.ed->def, file, err);
-                    self.status = ok ? "saved " + file : err;
-                    self.status_is_error = !ok;
-                    cx.notify();
-                }))
-            .child(small_button("Load").on_click(
-                [](Panel &self, Ctx cx)
-                {
-                    std::string file = gp_text_input_text(cx.raw()->app, self.file_input), err;
-                    pp::ParticleSystemDef loaded;
-                    bool                  ok = pp::load(file, loaded, err);
-                    if (ok)
-                    {
-                        self.ed->system = pp::ParticleSystem(loaded);
-                        self.ed->refill_meshes();
-                        self.ed->def = self.ed->system.def();
-                        self.path.clear();
-                        self.selected = 0;
-                    }
-                    self.status = ok ? "loaded " + file : err;
-                    self.status_is_error = !ok;
-                    cx.notify();
+                    cx.open_file_dialog({ { "Effects", "json" } }, self.dialog_start().c_str(),
+                        false,
+                        [](Panel &self, Ctx cx, const FileChoice &c)
+                        {
+                            if (c.error || c.count)
+                            {
+                                c.error ? self.show(false, c.error, cx)
+                                        : self.load_effect(cx, c.paths[0]);
+                            }
+                        });
                 })));
     rows.push_back(div().child(raw(gp_child_view(mesh_input))));
-    rows.push_back(small_button("Import mesh")
-            .on_click(
-                [](Panel &self, Ctx cx)
-                {
-                    std::string file = gp_text_input_text(cx.raw()->app, self.mesh_input), err;
-                    std::vector<pp::Vec3> corners;
-                    bool                  ok = import_mesh(file, corners, err);
-                    if (ok)
-                    {
-                        self.ed->mesh = std::move(corners);
-                        self.ed->refill_meshes();
-                    }
-                    self.status
-                        = ok ? gp_fmt("imported %zu triangles", self.ed->mesh.size() / 3) : err;
-                    self.status_is_error = !ok;
-                    cx.notify();
-                }));
+    rows.push_back(div()
+            .flex_row()
+            .gap(6)
+            .child(small_button("Import mesh")
+                    .on_click([](Panel &self, Ctx cx)
+                        { self.import(cx, gp_text_input_text(cx.raw()->app, self.mesh_input)); }))
+            .child(small_button("Browse...")
+                    .on_click(
+                        [](Panel &self, Ctx cx)
+                        {
+                            cx.open_file_dialog({ { "Meshes", "obj;fbx;gltf;glb" } },
+                                self.dialog_start().c_str(), false,
+                                [](Panel &self, Ctx cx, const FileChoice &c)
+                                {
+                                    if (c.error || c.count)
+                                    {
+                                        c.error ? self.show(false, c.error, cx)
+                                                : self.import(cx, c.paths[0]);
+                                    }
+                                });
+                        })));
     if (!status.empty())
     {
         rows.push_back(
