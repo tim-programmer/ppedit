@@ -23,3 +23,7 @@ format with tools/check_format.sh --fix, not one clang-format -i pass.
 For each plan step, name its test setup using only earlier steps; if it can't be named, the step order is wrong.
 
 All dependencies come through CMake's FetchContent, pinned to a release or commit: never system libraries, never vendored copies. Only what cannot be fetched (the C library and libm, the platform's GL, display and audio libraries) comes from the system.
+
+After changing an editor action, run it once through a probe (simulated input or a direct call, printing the resulting state), not just the startup line.
+
+When writing code that takes data from a file or a UI, write one test each for a negative, a huge, a zero and a deeply nested input before handing it to review.
