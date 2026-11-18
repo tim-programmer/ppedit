@@ -6,6 +6,7 @@
 #include "math.hpp"
 #include "system.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -308,6 +309,53 @@ static void test_shapes()
         CHECK(near(pp::length(origin_of(p)), 5));
         CHECK(near(p.velocity, { 0, 1, 0 }));
     }
+}
+
+static void test_offset()
+{
+    // the shape sits at the offset, turned with the parent
+    pp::EmitterDef d = long_lived();
+    d.rate = 0;
+    d.bursts = { { 0, 3 } };
+    d.speed = { 0, 0 };
+    d.offset = { 0, 100, 0 };
+    pp::Emitter  e(d, 1);
+    pp::Particle parent;
+    parent.position = { 5, 0, 0 };
+    parent.orientation = pp::from_axis_angle({ 0, 0, 1 }, -PI / 2); // +Y turned to +X
+    e.update(parent, pp::FixedStep::dt);
+    CHECK(e.particles().size() == 3);
+    for (const pp::Particle &p : e.particles())
+    {
+        CHECK(near(p.position, { 105, 0, 0 }));
+    }
+}
+
+static void test_inherit()
+{
+    // a trail takes none of the parent's velocity, and stays spread along the parent's path
+    pp::EmitterDef d = long_lived();
+    d.rate = 200; // 10 an update
+    d.speed = { 0, 0 };
+    d.inherit = 0;
+    pp::Emitter  e(d, 1);
+    pp::Particle parent;
+    parent.velocity = { 200, 0, 0 }; // 10 units an update
+    e.update(parent, pp::FixedStep::dt);
+    parent.position = { 10, 0, 0 };
+    e.update(parent, pp::FixedStep::dt);
+    auto ps = e.particles();
+    CHECK(ps.size() == 20);
+    for (size_t i = 10; i < std::min<size_t>(ps.size(), 20); i++)
+    {
+        CHECK(near(ps[i].velocity, { 0, 0, 0 }));
+        CHECK(near(ps[i].position.x, static_cast<float>(i - 10) + 0.5f));
+    }
+    // half of it, half the speed
+    d.inherit = 0.5f;
+    pp::Emitter half(d, 1);
+    half.update(parent, pp::FixedStep::dt);
+    CHECK(!half.particles().empty() && near(half.particles()[0].velocity, { 100, 0, 0 }));
 }
 
 static void test_determinism()
@@ -796,6 +844,45 @@ static void test_flat()
     }
 }
 
+static void test_teleport()
+{
+    // a world-space stream: nothing spawns along a teleport, and it is no velocity
+    pp::ParticleSystemDef def = one_emitter(200, 100, 10);
+    def.emitters[0].speed = { 0, 0 };
+    pp::ParticleSystem s(def);
+    s.set_transform({ }, { });
+    s.update(pp::FixedStep::dt);
+    s.teleport({ 1000, 0, 0 }, { });
+    s.set_transform({ 1000, 0, 0 }, { });
+    s.update(pp::FixedStep::dt);
+    CHECK(near(s.velocity, { 0, 0, 0 }));
+    CHECK(s.emitters()[0].particles().size() == 20);
+    for (const pp::Particle &p : s.emitters()[0].particles())
+    {
+        float x = origin_of(p).x;
+        CHECK(near(x, 0) || near(x, 1000)); // here or there, never between
+    }
+
+    // driven at speed, then teleported and left alone: it starts there at rest, not drifting
+    pp::ParticleSystem drifting(def);
+    drifting.set_transform({ }, { });
+    drifting.update(pp::FixedStep::dt);
+    drifting.set_transform({ 20, 0, 0 }, { });
+    drifting.update(pp::FixedStep::dt); // 400 a second
+    drifting.teleport({ 500, 0, 0 }, { });
+    drifting.update(0.5f);
+    CHECK(near(drifting.velocity, { 0, 0, 0 }) && near(drifting.position, { 500, 0, 0 }));
+
+    // a local-space emitter's particles go with it
+    def.emitters[0].space = pp::Space::Local;
+    def.emitters[0].rate = 0;
+    def.emitters[0].bursts = { { 0, 1 } };
+    pp::ParticleSystem attached(def);
+    attached.update(pp::FixedStep::dt);
+    attached.teleport({ 0, 50, 0 }, { });
+    CHECK(near(attached.emitters()[0].particles()[0].position, { 0, 50, 0 }));
+}
+
 static void test_system_controls()
 {
     using State = pp::ParticleSystem::State;
@@ -853,6 +940,8 @@ static pp::ParticleSystemDef everything()
     s.seed = 42;
     pp::EmitterDef e;
     e.shape = pp::Shape::Sphere;
+    e.offset = { 1, 2, 3 };
+    e.inherit = 0.25f;
     e.radius = 1.5f;
     e.extent = { 2, 3, 4 };
     e.surface = true;
@@ -1038,8 +1127,66 @@ static void test_texture_paths(const std::string &dir)
     CHECK(back.emitters[0].texture.path == "a/b.png");
 }
 
+// Every example effect loads and runs: particles appear, and every number stays finite.
+static void test_examples(const std::string &dir)
+{
+    namespace fs = std::filesystem;
+    size_t effects = 0;
+    for (const auto &entry : fs::directory_iterator(dir))
+    {
+        std::string name = entry.path().filename().string();
+        if (entry.path().extension() != ".json")
+        {
+            continue; // (the editor's .preview settings, not effects)
+        }
+        effects++;
+        pp::ParticleSystemDef def;
+        std::string           error;
+        bool                  loaded = pp::load(entry.path().string(), def, error);
+        CHECK(loaded);
+        if (!loaded)
+        {
+            std::fprintf(stderr, "  %s\n", error.c_str());
+            continue;
+        }
+        pp::ParticleSystem    s(def);
+        std::vector<pp::Vec3> box = { { -50, 0, -50 }, { 50, 0, -50 }, { 0, 150, 0 },
+            { -50, 0, 50 }, { 50, 0, 50 }, { 0, 150, 0 } };
+        for (const pp::EmitterDef &e : def.emitters)
+        {
+            s.set_mesh(e.mesh_slot, box);
+        }
+        size_t most = 0;
+        bool   finite = true;
+        for (int i = 0; i < 60; i++) // 3 seconds
+        {
+            s.update(pp::FixedStep::dt);
+            most = std::max(most, s.particle_count());
+            for (const pp::Emitter &e : s.emitters())
+            {
+                for (const pp::Particle &p : e.particles())
+                {
+                    finite = finite && std::isfinite(p.position.x + p.position.y + p.position.z)
+                        && std::isfinite(p.size);
+                }
+            }
+        }
+        if (most == 0 || !finite)
+        {
+            std::fprintf(
+                stderr, "  %s: most %zu particles, finite %d\n", name.c_str(), most, finite);
+        }
+        CHECK(most > 0 && finite);
+    }
+    CHECK(effects >= 4);
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 2)
+    {
+        test_examples(argv[2]);
+    }
     test_texture_paths(argc > 1 ? argv[1] : ".");
     test_json(argc > 1 ? argv[1] : ".");
     test_frames();
@@ -1048,6 +1195,7 @@ int main(int argc, char **argv)
     test_affectors();
     test_system_time();
     test_system_controls();
+    test_teleport();
     test_flat();
     test_flocking();
     test_child_systems();
@@ -1064,6 +1212,8 @@ int main(int argc, char **argv)
     test_space();
     test_spawn_settings();
     test_determinism();
+    test_offset();
+    test_inherit();
     test_shapes();
     test_mesh();
     if (failures)

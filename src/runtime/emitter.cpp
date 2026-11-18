@@ -199,6 +199,19 @@ void Emitter::reset()
 
 void Emitter::restart_time() { time_ = 0; }
 
+void Emitter::jumped(const Particle &parent)
+{
+    if (has_prev_ && def_.space == Space::Local)
+    {
+        Quat turn = parent.orientation * conjugate(prev_orientation_);
+        carry(particles_, turn, parent);
+        carry(children_, turn, parent);
+    }
+    prev_position_ = parent.position;
+    prev_orientation_ = parent.orientation;
+    has_prev_ = true;
+}
+
 void Emitter::set_mesh(std::span<const Vec3> corners)
 {
     size_t n = corners.size() / 3 * 3;
@@ -237,9 +250,9 @@ void Emitter::spawn(const Particle &parent, Vec3 origin, float age, size_t *syst
     p.velocity = dir * rng_.in(def_.speed);
     if (def_.space == Space::World)
     {
-        p.velocity += parent.velocity;
+        p.velocity += parent.velocity * def_.inherit;
     }
-    p.position = origin + rotate(turn, spot.at) + p.velocity * age;
+    p.position = origin + rotate(turn, spot.at + def_.offset) + p.velocity * age;
     p.orientation = turn;
     p.color = lerp(def_.color_min, def_.color_max, rng_.next());
     p.size = rng_.in(def_.size);

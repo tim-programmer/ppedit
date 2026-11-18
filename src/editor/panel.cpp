@@ -84,7 +84,7 @@ void Panel::save_effect(Ctx cx, const std::string &file)
     std::error_code       made;
     std::filesystem::create_directories(p.parent_path(), made); // (the first save makes the folder)
     std::string err;
-    bool        ok = pp::save(ed->def, p.string(), err);
+    bool ok = pp::save(ed->def, p.string(), err) && save_preview(ed->preview, p.string(), err);
     show(ok, ok ? "saved " + p.string() : err, cx);
 }
 
@@ -99,6 +99,8 @@ void Panel::load_effect(Ctx cx, const std::string &file)
         ed->system = pp::ParticleSystem(loaded);
         ed->refill_meshes();
         ed->def = ed->system.def();
+        ed->preview = load_preview(p.string());
+        ed->start_motion();
         path.clear();
         selected = 0;
     }
@@ -115,7 +117,8 @@ void Panel::import(Ctx cx, const std::string &file)
         ed->mesh = std::move(corners);
         ed->refill_meshes();
     }
-    show(ok, ok ? gp_fmt("imported %zu triangles", ed->mesh.size() / 3) : err, cx);
+    // (not gp_fmt: its frame memory exists only while a view renders, and this runs in a handler)
+    show(ok, ok ? "imported " + std::to_string(ed->mesh.size() / 3) + " triangles" : err, cx);
 }
 
 void Panel::set_texture(
@@ -361,6 +364,7 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity 
                 .child(label_cell("mesh slot"))
                 .child(text(e->mesh_slot.c_str()).text_size(13).font_mono()));
     }
+    vec3(rows, "offset", &e->offset, 5, -1e4f, 1e4f);
     rows.push_back(number("radius", &e->radius, 1, 0, 1e4f));
     vec3(rows, "extent", &e->extent, 1, 0, 1e4f);
     rows.push_back(toggle("on surface", &e->surface));
@@ -389,6 +393,7 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity 
             self.changed(cx);
         }));
     rows.push_back(number("start delay", &e->start_delay, 0.05f, 0, 1e4f));
+    rows.push_back(number("inherit velocity", &e->inherit, 0.05f, 0, 2));
     range(rows, "speed", &e->speed, 5, 0, 1e5f);
     range(rows, "life", &e->life, 0.05f, 0.01f, 1e3f);
     range(rows, "size", &e->size, 0.5f, 0, 1e4f);
@@ -608,6 +613,16 @@ Element Panel::render(Ctx)
             text(status.c_str()).text_size(12).text_color(status_is_error ? RED : SUBTEXT));
     }
 
+    rows.push_back(heading("Preview motion"));
+    rows.push_back(text("how the editor moves it, as a game would (toolbar: Still, Circle, Fly)")
+            .text_size(12)
+            .text_color(SUBTEXT));
+    rows.push_back(number("height", &ed->preview.height, 10, -1e4f, 1e4f));
+    rows.push_back(number("circle radius", &ed->preview.radius, 5, 0, 1e4f));
+    rows.push_back(number("circle turns/s", &ed->preview.turns, 0.05f, -10, 10));
+    rows.push_back(number("fly speed", &ed->preview.speed, 20, 0, 1e5f));
+    rows.push_back(number("fly distance", &ed->preview.distance, 50, 10, 1e5f));
+
     if (path.empty())
     {
         rows.push_back(heading("System"));
@@ -679,6 +694,7 @@ Element Panel::render(Ctx)
                     // the middle, start again rather than run one emitter's particles on another's
                     // settings.
                     self.ed->system = pp::ParticleSystem(self.ed->def);
+                    self.ed->start_motion();
                 }
                 self.changed(cx);
             }));

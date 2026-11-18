@@ -1,0 +1,53 @@
+{
+  "duration": 10,
+  "loop": true,
+  "emitters": [
+    {
+      "shape": "sphere",
+      "radius": 8,
+      "rate": 90,
+      "speed": [0, 25],
+      "spread": 180,
+      "life": [0.15, 0.3],
+      "size": [24, 34],
+      "space": "local",
+      "max_particles": 300,
+      "texture": { "path": "../textures/flame.png", "columns": 4, "rows": 4, "frames": "over_life" },
+      "affectors": [
+        { "type": "color_ramp", "ramp": [[0, [1, 0.75, 0.35, 0.35]], [0.4, [1, 0.4, 0.08, 0.3]], [1, [0.7, 0.12, 0, 0]]] }
+      ]
+    },
+    {
+      "rate": 70,
+      "inherit": 0,
+      "speed": [5, 25],
+      "spread": 180,
+      "life": [1.2, 2.0],
+      "max_particles": 300,
+      "blend": "alpha",
+      "texture": { "path": "../textures/smoke.png" },
+      "affectors": [
+        { "type": "drag", "amount": 1.5 },
+        { "type": "turbulence", "strength": 40, "frequency": 0.02 },
+        { "type": "gravity", "acceleration": [0, 25, 0] },
+        { "type": "color_ramp", "ramp": [[0, [0.35, 0.33, 0.32, 0]], [0.1, [0.3, 0.29, 0.28, 0.5]], [1, [0.2, 0.2, 0.2, 0]]] },
+        { "type": "size_ramp", "ramp": [[0, 20], [1, 75]] }
+      ]
+    },
+    {
+      "rate": 90,
+      "inherit": 0.2,
+      "speed": [20, 70],
+      "spread": 180,
+      "life": [0.4, 0.9],
+      "facing": "velocity",
+      "max_particles": 200,
+      "affectors": [
+        { "type": "drag", "amount": 2 },
+        { "type": "gravity", "acceleration": [0, -220, 0] },
+        { "type": "color_ramp", "ramp": [[0, [1, 0.8, 0.4, 1]], [1, [1, 0.25, 0.05, 0]]] },
+        { "type": "size_ramp", "ramp": [[0, 3], [1, 1]] }
+      ]
+    }
+  ]
+}

@@ -75,7 +75,9 @@ struct Burst
 struct EmitterDef
 {
     Shape              shape = Shape::Point;
-    float              radius = 0;           // circle, sphere
+    Vec3               offset;      // the shape's centre, in the parent's frame
+    float              inherit = 1; // of the parent's velocity a new particle takes: 0 for a trail
+    float              radius = 0;  // circle, sphere
     Vec3               extent { 1, 1, 1 };   // line (x), box
     bool               surface = false;      // on the shape's surface, not inside it
     bool               along_normal = false; // leave along the shape's normal, not `direction`
@@ -135,7 +137,9 @@ public:
     void set_emitting(bool on) { emitting_ = on; } // off: no new spawns, live particles go on
     void set_flat(bool on) { flat_ = on; }         // 2D: in the XY plane, z held at 0
     void apply(const EmitterDef &def);             // new settings; the live particles go on
-    void reset();                                  // no particles, time 0, emitting
+    // The parent jumped there (a teleport): local particles go with it, nothing spawns between.
+    void jumped(const Particle &parent);
+    void reset();        // no particles, time 0, emitting
     void restart_time(); // time 0 (a loop): bursts and the start delay come round again
     // The mesh shape's triangles, 3 corners each, in the parent's frame. Kept until replaced.
     void set_mesh(std::span<const Vec3> corners);

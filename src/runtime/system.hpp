@@ -47,6 +47,10 @@ public:
     // Game API: move it by setting its transform every frame (velocity follows from the movement),
     // or set `velocity` once and let it move itself.
     void set_transform(Vec3 position, Quat orientation);
+    // Puts it there without moving there (a respawn): nothing spawns along the jump, it is not
+    // taken for a velocity, and local-space particles go with it. It starts there at rest: give
+    // it a velocity, or set its transform each frame again.
+    void teleport(Vec3 position, Quat orientation);
 
     // Fills the mesh slot `slot` of its emitters: triangles, 3 corners each, in the system's own
     // frame. Once, or every frame for a mesh that moves (a skinned creature). Only this system's

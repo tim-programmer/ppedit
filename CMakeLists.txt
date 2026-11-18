@@ -54,8 +54,9 @@ add_library(pprender STATIC src/render/renderer.cpp)
 target_include_directories(pprender PUBLIC src/render)
 target_link_libraries(pprender PUBLIC ppruntime)
 
-add_executable(ppedit src/editor/main.cpp src/editor/panel.cpp src/editor/mesh_import.cpp)
-target_link_libraries(ppedit PRIVATE pprender gpuic::gpuic assimp)
+add_executable(ppedit src/editor/main.cpp src/editor/panel.cpp src/editor/mesh_import.cpp
+  src/editor/preview.cpp)
+target_link_libraries(ppedit PRIVATE pprender gpuic::gpuic assimp nlohmann_json::nlohmann_json)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(ppruntime PRIVATE -Wall -Wextra)
@@ -67,5 +68,6 @@ include(CTest)
 if(BUILD_TESTING)
   add_executable(runtime_test tests/runtime_test.cpp)
   target_link_libraries(runtime_test PRIVATE ppruntime)
-  add_test(NAME runtime_test COMMAND runtime_test ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME runtime_test COMMAND runtime_test ${CMAKE_CURRENT_BINARY_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/examples/effects)
 endif()

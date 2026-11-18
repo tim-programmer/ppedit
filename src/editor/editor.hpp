@@ -2,6 +2,7 @@
 // definition panel (panel.cpp).
 #pragma once
 
+#include "preview.hpp"
 #include "renderer.hpp"
 #include "system.hpp"
 
@@ -27,7 +28,12 @@ struct Editor
     float                         yaw = 0.5f, pitch = 0.35f, distance = 650; // 3D: orbit
     bool                          flat = false; // 2D: orthographic, looking down -Z
     float                         pan_x = 0, pan_y = 0, zoom = 1; // 2D: units, px a unit
-    gp_point                      last { };
+
+    Preview  preview;         // how the editor moves the effect, as a game would
+    double   motion_time = 0; // seconds into the motion
+    void     start_motion();  // from the motion's start: after a load, a rebuild or a new choice
+    void     move(float dt);  // one frame of it, before the system updates
+    gp_point last { };
 
     double      last_time = 0, start = 0;
     float       fps = 0; // frames a second, smoothed

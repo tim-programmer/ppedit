@@ -92,6 +92,62 @@ static pp::Camera flat_camera(float pan_x, float pan_y, float zoom, float width,
     return c;
 }
 
+// The circle's point at `t` seconds, facing along it (+X turned onto the direction of travel).
+static void on_circle(const Preview &p, double t, pp::Vec3 &at, pp::Quat &facing)
+{
+    float a = static_cast<float>(2 * 3.14159265358979 * p.turns * t);
+    at = { p.radius * std::cos(a), p.height, p.radius * std::sin(a) };
+    facing = pp::from_axis_angle({ 0, 1, 0 }, -(a + 3.14159265f / 2));
+}
+
+void Editor::start_motion()
+{
+    motion_time = 0;
+    pp::Vec3 at;
+    pp::Quat facing;
+    switch (preview.motion)
+    {
+    case Preview::Motion::Still:
+        system.teleport({ }, { });
+        system.velocity = { };
+        break;
+    case Preview::Motion::Circle:
+        on_circle(preview, 0, at, facing);
+        system.teleport(at, facing);
+        system.set_transform(at, facing);
+        break;
+    case Preview::Motion::Fly:
+        system.teleport({ -preview.distance / 2, preview.height, 0 }, { });
+        system.velocity = { preview.speed, 0, 0 };
+        break;
+    }
+}
+
+void Editor::move(float dt)
+{
+    if (system.state() != pp::ParticleSystem::State::Running
+        && system.state() != pp::ParticleSystem::State::Finishing)
+    {
+        return; // (paused or stopped: the stand-in game waits too)
+    }
+    motion_time += dt;
+    if (preview.motion == Preview::Motion::Circle)
+    {
+        pp::Vec3 at;
+        pp::Quat facing;
+        on_circle(preview, motion_time, at, facing);
+        system.set_transform(at, facing);
+    }
+    else if (preview.motion == Preview::Motion::Fly)
+    {
+        system.velocity = { preview.speed, 0, 0 };
+        if (system.position.x > preview.distance / 2)
+        {
+            system.teleport({ -preview.distance / 2, preview.height, 0 }, { });
+        }
+    }
+}
+
 void Editor::refill_meshes()
 {
     for (const pp::EmitterDef &e : system.def().emitters)
@@ -294,6 +350,26 @@ Element Editor::render(Ctx)
             .child(
                 text(label).text_size(13).when(on, [](Element t) { return t.text_color(BASE); }));
     };
+    auto motion_button = [this](const char *label, Preview::Motion m)
+    {
+        bool on = preview.motion == m;
+        return div()
+            .px(12)
+            .py(5)
+            .rounded(6)
+            .bg(on ? ACCENT : SURFACE)
+            .hover_bg(on ? ACCENT : HOVER)
+            .cursor_pointer()
+            .on_click(
+                [m](Editor &self, Ctx cx)
+                {
+                    self.preview.motion = m;
+                    self.start_motion();
+                    cx.notify();
+                })
+            .child(
+                text(label).text_size(13).when(on, [](Element t) { return t.text_color(BASE); }));
+    };
     auto toolbar
         = div()
               .flex_row()
@@ -307,6 +383,10 @@ Element Editor::render(Ctx)
               .child(div().w(12))
               .child(view_button("2D", flat, true))
               .child(view_button("3D", !flat, false))
+              .child(div().w(12))
+              .child(motion_button("Still", Preview::Motion::Still))
+              .child(motion_button("Circle", Preview::Motion::Circle))
+              .child(motion_button("Fly", Preview::Motion::Fly))
               .child(text(gp_fmt("%s   %zu particles   t %.2f s   %.0f fps",
                               names[static_cast<int>(system.state())], system.particle_count(),
                               system.time(), fps))
@@ -345,6 +425,7 @@ void Editor::tick(Ctx cx, double time)
     { // smoothed over about ten frames, so it can be read
         fps = fps > 0 ? fps + (1 / dt - fps) * 0.1f : 1 / dt;
     }
+    move(dt);
     system.update(dt);
     gp_custom_invalidate(cx.raw()->app, custom);
     cx.notify();

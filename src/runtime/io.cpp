@@ -260,6 +260,8 @@ json emitter_to_json(const EmitterDef &e)
     }
     json j = {
         { "shape", name_of(e.shape, shapes) },
+        { "offset", e.offset },
+        { "inherit", e.inherit },
         { "radius", e.radius },
         { "extent", e.extent },
         { "surface", e.surface },
@@ -297,6 +299,8 @@ EmitterDef emitter_from_json(const json &j, int depth)
 {
     EmitterDef e;
     get(j, "shape", e.shape, shapes);
+    get(j, "offset", e.offset);
+    get(j, "inherit", e.inherit);
     get(j, "radius", e.radius);
     get(j, "extent", e.extent);
     get(j, "surface", e.surface);

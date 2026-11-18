@@ -87,6 +87,19 @@ void ParticleSystem::set_transform(Vec3 p, Quat q)
     orientation = q;
 }
 
+void ParticleSystem::teleport(Vec3 p, Quat q)
+{
+    position = p;
+    orientation = q;
+    frame_start_ = p;
+    driven_ = false; // (a fresh start: set the transform again, or give it a velocity)
+    velocity = { };
+    for (Emitter &e : emitters_)
+    {
+        e.jumped(*this);
+    }
+}
+
 size_t ParticleSystem::particle_count() const
 {
     size_t n = 0;
