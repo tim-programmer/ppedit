@@ -1,6 +1,6 @@
 # ppedit design
 
-Status: built: steps 1 to 14 of the implementation plan. Known limits are listed at the end.
+Status: built: steps 1 to 14 of the implementation plan; 15 to 24 planned. Known limits are listed at the end.
 
 ## Goals
 
@@ -376,7 +376,61 @@ next starts. The C prototype stays runnable until step 6 replaces it, then it is
     settings are not steps; a whole drag-scrub is one. Up to 200 steps; opening an effect starts
     afresh. Checked with a probe (the editor has no test suite).
 
-Not planned: Vulkan, other camera axes, batched `apply`, ribbon trails. Each waits for a need.
+Steps 15 to 24 come from a review of web particle designers (particlefx.studio, NixieFX,
+three.quarks): what they offer that ppedit lacks, cheapest and most useful first.
+
+15. **More motion, one runtime step.** A spin range at spawn (angular velocity about the facing
+    axis) and a rotation-over-life affector; speed-based affectors (size, color by speed; limit
+    speed); a plane-collision affector (a plane in the system's frame, bounce and friction, kill
+    on hit optional); curl noise as a turbulence mode (divergence-free swirls). Tests, on the
+    affector and emitter setups of steps 2 and 3: a spin range gives spins within it; a speed
+    ramp sets size from speed; a particle falling on the plane bounces back with the restitution
+    given, never below it; curl noise has no divergence (measured on a grid).
+16. **Curve and gradient editors.** The panel draws each ramp as a curve (float ramps) or a color
+    bar (color ramps): stops dragged in place, added by a click, removed by a double click, with
+    presets (rise, fall, pulse, ease in, ease out). Stops stay in order. Checked with a probe
+    through simulated mouse input (step 10's way), the editor having no test suite: dragging a
+    stop changes the definition, undo (step 14) takes it back.
+17. **Seek and seed lock.** A system and a chain can jump to a time (`seek(t)`: start again and run
+    fixed updates to it, as pre-run does) and replay exactly (the seed kept, not advanced). The
+    editor gets a time slider and a seed lock. Tests, on step 3's systems and step 13's chains:
+    seek(t) gives the same particles as running to t; two runs with a locked seed match.
+18. **Sub-emitters on death.** An emitter can start a child system (or a burst of particles from
+    another emitter definition) where each of its particles dies: a firework's star bursting into
+    sparks. Counts toward the systems cap (step 7.3). Tests, on step 7.3's fireworks setup: each
+    dying particle starts one; the cap holds; nothing starts for particles killed by a stop.
+19. **Timeline view.** Below the viewport: each emitter as a clip (start delay to the end of its
+    rate ramp, or the system's duration), each linked effect as a clip where it starts (time and
+    end links placed, event links shown at the moment they fired). Clicking a time seeks
+    (step 17). Checked with a probe: the clips match the definitions; a click seeks.
+20. **Frame capture, spritesheet and GIF export.** The editor renders the effect off screen, frame
+    by frame at a chosen size and rate (fixed updates, seeded: step 17), from the current camera,
+    on a transparent or a solid background. Exported as a PNG grid with a JSON frame list, or as
+    an animated GIF (an encoder fetched with FetchContent). A "perfect loop" option captures one
+    loop's length after a pre-run long enough that the end matches the start. Tests: the frame
+    count and size; the first and last frames of a loop capture differ by less than a threshold.
+21. **Godot, baked.** From step 20's capture: the spritesheet and a Godot `SpriteFrames` resource
+    (`.tres`) naming its frames and speed, ready for an `AnimatedSprite2D`. Exact to the editor,
+    but a recording. Tests: the `.tres` text lists every frame region and the speed (checked
+    against Godot's text format, without Godot).
+22. **Godot, native particles.** Translates an effect into a Godot scene (`.tscn`): a
+    `GPUParticles3D` (or `2D`, for a flat effect) per emitter, with a `ParticleProcessMaterial`.
+    Carried over: amount and lifetime from rate and life, bursts (one-shot), box and sphere shapes
+    (mesh from the mesh slot's file), direction and spread, speed, gravity, drag (damping), wind
+    (as gravity plus damping), color and size ramps (gradients and curves), atlas textures
+    (flipbook animation), additive or alpha blend. Not carried over, and listed in a report
+    beside the scene: chains, flocking, attractors, rate ramps, the flat fan, child systems,
+    mesh slots filled at run time. Tests: the scene text for each example has the expected nodes
+    and values; the report names what was left out.
+23. **Example browser.** The editor lists `examples/effects/` (and the effects folder) with a
+    thumbnail each (step 20's capture, cached beside the file); a click opens it. Checked with a
+    probe: the list matches the folder; a click loads the effect.
+24. **MCP server and trails.** Two larger items, each its own step when reached: an MCP server
+    (`ppedit-mcp`) giving coding agents tools to create, edit, check and preview effects through
+    the runtime and the JSON format; and ribbon trails (a connected strip behind a particle, a
+    new kind of drawing in the renderer).
+
+Not planned: Vulkan, other camera axes, batched `apply`. Each waits for a need.
 
 ## Known limits
 
