@@ -24,7 +24,9 @@ struct Editor
     pp::gl::Functions             gl;
     unsigned                      tex = 0, depth = 0, fbo = 0;
     int                           tw = 0, th = 0;
-    float                         yaw = 0.5f, pitch = 0.35f, distance = 650;
+    float                         yaw = 0.5f, pitch = 0.35f, distance = 650; // 3D: orbit
+    bool                          flat = false; // 2D: orthographic, looking down -Z
+    float                         pan_x = 0, pan_y = 0, zoom = 1; // 2D: units, px a unit
     gp_point                      last { };
 
     double      last_time = 0, start = 0;

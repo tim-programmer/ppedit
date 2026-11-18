@@ -14,6 +14,7 @@ using namespace gpuic;
 
 static const Color BASE = rgb(0x1e1e2e), SURFACE = rgb(0x313244), HOVER = rgb(0x45475a);
 static const Color TEXT = rgb(0xcdd6f4), SUBTEXT = rgb(0x9399b2), RED = rgb(0xf38ba8);
+static const Color ACCENT = rgb(0x89b4fa);
 
 static double now_s()
 {
@@ -74,6 +75,21 @@ static pp::Camera orbit_camera(float yaw, float pitch, float distance, float asp
     float      target[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -150, 0, 1 };
     mul(c.view, rot_yaw, target);
     mul(c.view, rot_pitch, c.view);
+    std::copy(proj, proj + 16, c.proj);
+    return c;
+}
+
+// 2D (DESIGN.md, Cameras): orthographic, looking down -Z from z = +1000. A unit is `zoom` px; the
+// origin starts 40 px above the bottom centre, as the prototype's 2D view had it.
+static pp::Camera flat_camera(float pan_x, float pan_y, float zoom, float width, float height)
+{
+    pp::Camera c;
+    float      hw = width / 2 / zoom, hh = height / 2 / zoom;
+    float      cx = pan_x, cy = hh - 40 / zoom + pan_y, n = 1, fa = 1e5f;
+    float      view[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -cx, -cy, -1000, 1 };
+    float      proj[16] = { 1 / hw, 0, 0, 0, 0, 1 / hh, 0, 0, 0, 0, -2 / (fa - n), 0, 0, 0,
+        -(fa + n) / (fa - n), 1 };
+    std::copy(view, view + 16, c.view);
     std::copy(proj, proj + 16, c.proj);
     return c;
 }
@@ -192,8 +208,9 @@ uint64_t Editor::draw(const gp_custom_frame *f)
         gl.ClearColor(0.067f, 0.067f, 0.106f, 1);
         gl.Clear(pp::gl::COLOR_BUFFER_BIT | pp::gl::DEPTH_BUFFER_BIT);
         gl.ClearColor(clear[0], clear[1], clear[2], clear[3]);
-        renderer->draw(system, orbit_camera(yaw, pitch, distance, f->width / f->height),
-            [this](const pp::EmitterDef &e) { return texture(e); });
+        pp::Camera cam = flat ? flat_camera(pan_x, pan_y, zoom, f->width, f->height)
+                              : orbit_camera(yaw, pitch, distance, f->width / f->height);
+        renderer->draw(system, cam, [this](const pp::EmitterDef &e) { return texture(e); });
         out = tex; // gpuic sets back the rest of the state it uses itself
     }
     if (!logged)
@@ -228,6 +245,24 @@ Element Editor::render(Ctx)
                 })
             .child(text(label).text_size(13));
     };
+    auto view_button = [](const char *label, bool on, bool to_flat)
+    {
+        return div()
+            .px(12)
+            .py(5)
+            .rounded(6)
+            .bg(on ? ACCENT : SURFACE)
+            .hover_bg(on ? ACCENT : HOVER)
+            .cursor_pointer()
+            .on_click(
+                [to_flat](Editor &self, Ctx cx)
+                {
+                    self.flat = to_flat;
+                    cx.notify();
+                })
+            .child(
+                text(label).text_size(13).when(on, [](Element t) { return t.text_color(BASE); }));
+    };
     auto toolbar
         = div()
               .flex_row()
@@ -238,6 +273,9 @@ Element Editor::render(Ctx)
               .child(control("Step", &pp::ParticleSystem::step))
               .child(control("Stop", &pp::ParticleSystem::stop))
               .child(control("Finish", &pp::ParticleSystem::finish))
+              .child(div().w(12))
+              .child(view_button("2D", flat, true))
+              .child(view_button("3D", !flat, false))
               .child(text(
                   gp_fmt("%s   %zu particles   t %.2f s", names[static_cast<int>(system.state())],
                       system.particle_count(), system.time()))
@@ -255,16 +293,32 @@ Element Editor::render(Ctx)
               .on_drag(
                   [](Editor &self, const gp_mouse_event &ev)
                   {
-                      self.yaw += (ev.position.x - self.last.x) * 0.01f;
-                      self.pitch = std::fmin(1.5f,
-                          std::fmax(-1.5f, self.pitch + (ev.position.y - self.last.y) * 0.01f));
+                      float dx = ev.position.x - self.last.x, dy = ev.position.y - self.last.y;
+                      if (self.flat)
+                      { // pan: the scene follows the pointer
+                          self.pan_x -= dx / self.zoom;
+                          self.pan_y += dy / self.zoom;
+                      }
+                      else
+                      { // orbit
+                          self.yaw += dx * 0.01f;
+                          self.pitch = std::fmin(1.5f, std::fmax(-1.5f, self.pitch + dy * 0.01f));
+                      }
                       self.last = ev.position;
                   })
               .on_wheel(
                   [](Editor &self, const gp_wheel_event &ev)
                   {
-                      self.distance = std::fmin(
-                          10000.f, std::fmax(50.f, self.distance * std::exp(ev.dy * 0.002f)));
+                      if (self.flat)
+                      {
+                          self.zoom = std::fmin(
+                              50.f, std::fmax(0.02f, self.zoom * std::exp(-ev.dy * 0.002f)));
+                      }
+                      else
+                      {
+                          self.distance = std::fmin(
+                              10000.f, std::fmax(50.f, self.distance * std::exp(ev.dy * 0.002f)));
+                      }
                   });
     return div()
         .size_full()
