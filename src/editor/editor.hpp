@@ -1,0 +1,67 @@
+// The editor's state, shared by its views: the root (toolbar and viewport, main.cpp) and the
+// definition panel (panel.cpp).
+#pragma once
+
+#include "renderer.hpp"
+#include "system.hpp"
+
+#include <gpuic/gpuic.hpp>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+struct Editor
+{
+    pp::ParticleSystemDef def;    // what is edited and saved
+    pp::ParticleSystem    system; // running from `def`
+    gp_entity             panel { };
+
+    // the viewport: GL objects made in init, freed in destroy
+    gp_custom                     custom { };
+    std::unique_ptr<pp::Renderer> renderer;
+    pp::gl::Functions             gl;
+    unsigned                      tex = 0, depth = 0, fbo = 0;
+    int                           tw = 0, th = 0;
+    float                         yaw = 0.5f, pitch = 0.35f, distance = 650;
+    gp_point                      last { };
+
+    double      last_time = 0, start = 0;
+    bool        logged = false;
+    std::string error; // why the viewport cannot draw
+
+    std::vector<pp::Vec3> mesh; // the imported preview mesh: every mesh slot is filled with it
+    void                  refill_meshes();
+
+    explicit Editor(const pp::ParticleSystemDef &d)
+        : def(d)
+        , system(d)
+    {
+    }
+
+    void           init(const gp_gpu *gpu);
+    void           destroy();
+    uint64_t       draw(const gp_custom_frame *f);
+    gpuic::Element render(gpuic::Ctx cx);
+    void           tick(gpuic::Ctx cx, double time);
+};
+
+// The definition, as rows of fields; built again only when something in it changes.
+struct Panel
+{
+    Editor             *ed = nullptr;
+    gp_entity           file_input { }; // the file path's text input
+    gp_entity           mesh_input { }; // the mesh file's
+    std::vector<size_t> path; // emitter indexes from the root down to the child system edited
+    size_t              selected = 0; // the emitter shown, in the system edited
+    float               scrub_x = 0, scrub_start = 0;
+    std::string         status;
+    bool                status_is_error = false;
+
+    gpuic::Element         render(gpuic::Ctx cx);
+    void                   changed(gpuic::Ctx cx); // the definition changed: apply it, show it
+    pp::ParticleSystemDef *edited();               // the system `path` leads to
+};
+
+// Reads a mesh file's triangles (3 corners each) through assimp; false with a message without it.
+bool import_mesh(const std::string &path, std::vector<pp::Vec3> &corners, std::string &error);

@@ -1,0 +1,467 @@
+#include "io.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <fstream>
+#include <limits>
+#include <sstream>
+#include <stdexcept>
+
+using json = nlohmann::json;
+
+// How the value types look in JSON: arrays, found by nlohmann through ADL.
+namespace pp
+{
+
+static void to_json(json &j, const Vec3 &v) { j = { v.x, v.y, v.z }; }
+static void from_json(const json &j, Vec3 &v) { v = { j.at(0), j.at(1), j.at(2) }; }
+static void to_json(json &j, const Color &c) { j = { c.r, c.g, c.b, c.a }; }
+static void from_json(const json &j, Color &c) { c = { j.at(0), j.at(1), j.at(2), j.at(3) }; }
+static void to_json(json &j, const Range &r) { j = { r.min, r.max }; }
+static void from_json(const json &j, Range &r) { r = { j.at(0), j.at(1) }; }
+static void to_json(json &j, const Burst &b) { j = { { "time", b.time }, { "count", b.count } }; }
+static void from_json(const json &j, Burst &b)
+{
+    b.time = j.at("time");
+    if (!j.at("count").is_number_unsigned())
+    {
+        throw std::runtime_error("count must be a whole number, 0 or more");
+    }
+    b.count = j["count"];
+}
+
+template <class T> static void to_json(json &j, const Ramp<T> &r)
+{
+    j = json::array();
+    for (const auto &s : r.stops)
+    {
+        j.push_back({ s.at, s.value });
+    }
+}
+template <class T> static void from_json(const json &j, Ramp<T> &r)
+{
+    r.stops.clear();
+    for (const json &s : j)
+    {
+        r.stops.push_back({ s.at(0).get<float>(), s.at(1).get<T>() });
+        if (r.stops.size() > 1 && r.stops.back().at < r.stops[r.stops.size() - 2].at)
+        {
+            throw std::runtime_error("ramp stops must be in order");
+        }
+    }
+}
+
+} // namespace pp
+
+namespace
+{
+
+using namespace pp;
+
+template <class E> struct Name
+{
+    E           value;
+    const char *name;
+};
+constexpr Name<Shape> shapes[]
+    = { { Shape::Point, "point" }, { Shape::Circle, "circle" }, { Shape::Sphere, "sphere" },
+          { Shape::Line, "line" }, { Shape::Box, "box" }, { Shape::Mesh, "mesh" } };
+constexpr Name<Space>  spaces[] = { { Space::World, "world" }, { Space::Local, "local" } };
+constexpr Name<Blend>  blends[] = { { Blend::Additive, "additive" }, { Blend::Alpha, "alpha" } };
+constexpr Name<Facing> facings[]
+    = { { Facing::Camera, "camera" }, { Facing::Flat, "flat" }, { Facing::Velocity, "velocity" } };
+constexpr Name<Frames> frame_modes[]
+    = { { Frames::Random, "random" }, { Frames::OverLife, "over_life" } };
+
+template <class E, size_t N> const char *name_of(E v, const Name<E> (&names)[N])
+{
+    for (const auto &n : names)
+    {
+        if (n.value == v)
+        {
+            return n.name;
+        }
+    }
+    return names[0].name;
+}
+
+template <class E, size_t N> E parse(const json &j, const Name<E> (&names)[N])
+{
+    std::string s = j.get<std::string>();
+    for (const auto &n : names)
+    {
+        if (s == n.name)
+        {
+            return n.value;
+        }
+    }
+    throw std::runtime_error("unknown value \"" + s + "\"");
+}
+
+// Reads o[key] into `out` when it is there, naming the key in any error.
+template <class T> void get(const json &o, const char *key, T &out)
+{
+    if (!o.contains(key))
+    {
+        return;
+    }
+    try
+    {
+        if constexpr (std::is_unsigned_v<T> && !std::is_same_v<T, bool>)
+        {
+            // nlohmann would wrap -1 round to a huge count, and cut 70000 down to fit a uint16.
+            if (!o[key].is_number_unsigned()
+                || o[key].get<uint64_t>() > std::numeric_limits<T>::max())
+            {
+                throw std::runtime_error("must be a whole number from 0 to "
+                    + std::to_string(std::numeric_limits<T>::max()));
+            }
+        }
+        out = o[key].get<T>();
+    }
+    catch (const std::exception &e)
+    {
+        throw std::runtime_error(std::string(key) + ": " + e.what());
+    }
+}
+
+template <class E, size_t N>
+void get(const json &o, const char *key, E &out, const Name<E> (&names)[N])
+{
+    if (!o.contains(key))
+    {
+        return;
+    }
+    try
+    {
+        out = parse(o[key], names);
+    }
+    catch (const std::exception &e)
+    {
+        throw std::runtime_error(std::string(key) + ": " + e.what());
+    }
+}
+
+json affector_to_json(const AffectorDef &a)
+{
+    if (auto g = std::get_if<Gravity>(&a))
+    {
+        return { { "type", "gravity" }, { "acceleration", g->acceleration } };
+    }
+    if (auto d = std::get_if<Drag>(&a))
+    {
+        return { { "type", "drag" }, { "amount", d->amount } };
+    }
+    if (auto c = std::get_if<ColorRamp>(&a))
+    {
+        return { { "type", "color_ramp" }, { "ramp", c->ramp } };
+    }
+    if (auto s = std::get_if<SizeRamp>(&a))
+    {
+        return { { "type", "size_ramp" }, { "ramp", s->ramp } };
+    }
+    if (auto w = std::get_if<Wind>(&a))
+    {
+        return { { "type", "wind" }, { "velocity", w->velocity }, { "strength", w->strength } };
+    }
+    if (auto t = std::get_if<Turbulence>(&a))
+    {
+        return { { "type", "turbulence" }, { "strength", t->strength },
+            { "frequency", t->frequency } };
+    }
+    if (auto at = std::get_if<Attractor>(&a))
+    {
+        return { { "type", "attractor" }, { "point", at->point }, { "strength", at->strength },
+            { "min_distance", at->min_distance } };
+    }
+    const Flocking &f = std::get<Flocking>(a);
+    return { { "type", "flocking" }, { "radius", f.radius }, { "separation", f.separation },
+        { "alignment", f.alignment }, { "cohesion", f.cohesion },
+        { "max_neighbours", f.max_neighbours } };
+}
+
+AffectorDef affector_from_json(const json &j)
+{
+    std::string type;
+    get(j, "type", type);
+    if (type == "gravity")
+    {
+        Gravity g;
+        get(j, "acceleration", g.acceleration);
+        return g;
+    }
+    if (type == "drag")
+    {
+        Drag d;
+        get(j, "amount", d.amount);
+        return d;
+    }
+    if (type == "color_ramp")
+    {
+        ColorRamp c;
+        get(j, "ramp", c.ramp);
+        return c;
+    }
+    if (type == "size_ramp")
+    {
+        SizeRamp s;
+        get(j, "ramp", s.ramp);
+        return s;
+    }
+    if (type == "wind")
+    {
+        Wind w;
+        get(j, "velocity", w.velocity);
+        get(j, "strength", w.strength);
+        return w;
+    }
+    if (type == "turbulence")
+    {
+        Turbulence t;
+        get(j, "strength", t.strength);
+        get(j, "frequency", t.frequency);
+        return t;
+    }
+    if (type == "attractor")
+    {
+        Attractor a;
+        get(j, "point", a.point);
+        get(j, "strength", a.strength);
+        get(j, "min_distance", a.min_distance);
+        return a;
+    }
+    if (type == "flocking")
+    {
+        Flocking f;
+        get(j, "radius", f.radius);
+        get(j, "separation", f.separation);
+        get(j, "alignment", f.alignment);
+        get(j, "cohesion", f.cohesion);
+        get(j, "max_neighbours", f.max_neighbours);
+        return f;
+    }
+    throw std::runtime_error("unknown affector type \"" + type + "\"");
+}
+
+json              system_to_json(const ParticleSystemDef &def);
+ParticleSystemDef system_from_json(const json &j, int depth);
+
+// Child systems nest no deeper than this: a deeper file would overflow the stack, here and
+// when it runs.
+constexpr int max_depth = 16;
+
+json emitter_to_json(const EmitterDef &e)
+{
+    json affectors = json::array();
+    for (const AffectorDef &a : e.affectors)
+    {
+        affectors.push_back(affector_to_json(a));
+    }
+    json j = {
+        { "shape", name_of(e.shape, shapes) },
+        { "radius", e.radius },
+        { "extent", e.extent },
+        { "surface", e.surface },
+        { "along_normal", e.along_normal },
+        { "mesh_slot", e.mesh_slot },
+        { "rate", e.rate },
+        { "rate_ramp", e.rate_ramp },
+        { "bursts", e.bursts },
+        { "start_delay", e.start_delay },
+        { "speed", e.speed },
+        { "life", e.life },
+        { "size", e.size },
+        { "direction", e.direction },
+        { "spread", e.spread },
+        { "color_min", e.color_min },
+        { "color_max", e.color_max },
+        { "space", name_of(e.space, spaces) },
+        { "max_particles", e.max_particles },
+        { "affectors", affectors },
+        { "texture",
+            { { "path", e.texture.path }, { "columns", e.texture.columns },
+                { "rows", e.texture.rows },
+                { "frames", name_of(e.texture.frames, frame_modes) } } },
+        { "blend", name_of(e.blend, blends) },
+        { "facing", name_of(e.facing, facings) },
+    };
+    if (!e.child_system.empty())
+    {
+        j["child_system"] = system_to_json(e.child_system[0]);
+    }
+    return j;
+}
+
+EmitterDef emitter_from_json(const json &j, int depth)
+{
+    EmitterDef e;
+    get(j, "shape", e.shape, shapes);
+    get(j, "radius", e.radius);
+    get(j, "extent", e.extent);
+    get(j, "surface", e.surface);
+    get(j, "along_normal", e.along_normal);
+    get(j, "mesh_slot", e.mesh_slot);
+    get(j, "rate", e.rate);
+    get(j, "rate_ramp", e.rate_ramp);
+    get(j, "bursts", e.bursts);
+    get(j, "start_delay", e.start_delay);
+    get(j, "speed", e.speed);
+    get(j, "life", e.life);
+    get(j, "size", e.size);
+    get(j, "direction", e.direction);
+    get(j, "spread", e.spread);
+    get(j, "color_min", e.color_min);
+    get(j, "color_max", e.color_max);
+    get(j, "space", e.space, spaces);
+    get(j, "max_particles", e.max_particles);
+    if (j.contains("affectors") && !j["affectors"].is_array())
+    {
+        throw std::runtime_error("affectors: must be an array");
+    }
+    if (j.contains("affectors"))
+    {
+        for (size_t i = 0; i < j["affectors"].size(); i++)
+        {
+            try
+            {
+                e.affectors.push_back(affector_from_json(j["affectors"][i]));
+            }
+            catch (const std::exception &ex)
+            {
+                throw std::runtime_error(
+                    "affectors[" + std::to_string(i) + "]: " + std::string(ex.what()));
+            }
+        }
+    }
+    if (j.contains("texture"))
+    {
+        const json &t = j["texture"];
+        get(t, "path", e.texture.path);
+        get(t, "columns", e.texture.columns);
+        get(t, "rows", e.texture.rows);
+        get(t, "frames", e.texture.frames, frame_modes);
+    }
+    get(j, "blend", e.blend, blends);
+    get(j, "facing", e.facing, facings);
+    if (j.contains("child_system"))
+    {
+        try
+        {
+            if (depth >= max_depth)
+            {
+                throw std::runtime_error("nested deeper than " + std::to_string(max_depth));
+            }
+            e.child_system = { system_from_json(j["child_system"], depth + 1) };
+        }
+        catch (const std::exception &ex)
+        {
+            throw std::runtime_error("child_system." + std::string(ex.what()));
+        }
+    }
+    return e;
+}
+
+json system_to_json(const ParticleSystemDef &def)
+{
+    json emitters = json::array();
+    for (const EmitterDef &e : def.emitters)
+    {
+        emitters.push_back(emitter_to_json(e));
+    }
+    return {
+        { "duration", def.duration },
+        { "loop", def.loop },
+        { "prerun", def.prerun },
+        { "seed", def.seed },
+        { "max_systems", def.max_systems },
+        { "emitters", emitters },
+    };
+}
+
+ParticleSystemDef system_from_json(const json &j, int depth)
+{
+    if (!j.is_object())
+    {
+        throw std::runtime_error("a definition is a JSON object");
+    }
+    ParticleSystemDef def;
+    get(j, "duration", def.duration);
+    get(j, "loop", def.loop);
+    get(j, "prerun", def.prerun);
+    get(j, "seed", def.seed);
+    get(j, "max_systems", def.max_systems);
+    if (j.contains("emitters") && !j["emitters"].is_array())
+    {
+        throw std::runtime_error("emitters: must be an array");
+    }
+    if (j.contains("emitters"))
+    {
+        for (size_t i = 0; i < j["emitters"].size(); i++)
+        {
+            try
+            {
+                def.emitters.push_back(emitter_from_json(j["emitters"][i], depth));
+            }
+            catch (const std::exception &e)
+            {
+                throw std::runtime_error(
+                    "emitters[" + std::to_string(i) + "]." + std::string(e.what()));
+            }
+        }
+    }
+    return def;
+}
+
+} // namespace
+
+namespace pp
+{
+
+std::string to_json(const ParticleSystemDef &def) { return system_to_json(def).dump(2) + "\n"; }
+
+bool from_json(const std::string &text, ParticleSystemDef &out, std::string &error)
+{
+    try
+    {
+        out = system_from_json(json::parse(text), 0);
+        return true;
+    }
+    catch (const std::exception &e)
+    {
+        error = e.what();
+        return false;
+    }
+}
+
+bool save(const ParticleSystemDef &def, const std::string &path, std::string &error)
+{
+    std::ofstream f(path, std::ios::binary);
+    f << to_json(def);
+    f.close();
+    if (!f)
+    {
+        error = "cannot write " + path;
+        return false;
+    }
+    return true;
+}
+
+bool load(const std::string &path, ParticleSystemDef &def, std::string &error)
+{
+    std::ifstream f(path, std::ios::binary);
+    if (!f)
+    {
+        error = "cannot open " + path;
+        return false;
+    }
+    std::stringstream text;
+    text << f.rdbuf();
+    if (!from_json(text.str(), def, error))
+    {
+        error = path + ": " + error;
+        return false;
+    }
+    return true;
+}
+
+} // namespace pp

@@ -1,0 +1,931 @@
+// The particle runtime, without a window.
+#include "collection.hpp"
+#include "emitter.hpp"
+#include "fixed_step.hpp"
+#include "io.hpp"
+#include "math.hpp"
+#include "system.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+static int failures;
+#define CHECK(cond)                                                                                \
+    do                                                                                             \
+    {                                                                                              \
+        if (!(cond))                                                                               \
+        {                                                                                          \
+            std::fprintf(stderr, "%s:%d: FAIL: %s\n", __FILE__, __LINE__, #cond);                  \
+            failures++;                                                                            \
+        }                                                                                          \
+    } while (0)
+
+static bool near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
+static bool near(pp::Vec3 a, pp::Vec3 b)
+{
+    return near(a.x, b.x) && near(a.y, b.y) && near(a.z, b.z);
+}
+
+static constexpr float PI = 3.14159265f;
+
+static void test_math()
+{
+    using namespace pp;
+    CHECK(near(cross({ 1, 0, 0 }, { 0, 1, 0 }), { 0, 0, 1 }));
+
+    // a quarter turn about +Z takes +X to +Y
+    Quat q = from_axis_angle({ 0, 0, 2 }, PI / 2);
+    CHECK(near(rotate(q, { 1, 0, 0 }), { 0, 1, 0 }));
+    CHECK(near(rotate(Quat { }, { 1, 2, 3 }), { 1, 2, 3 }));
+    CHECK(near(rotate(from_axis_angle({ }, 1), { 1, 2, 3 }), { 1, 2, 3 }));
+
+    // two quarter turns are a half turn
+    CHECK(near(rotate(q * q, { 1, 0, 0 }), { -1, 0, 0 }));
+
+    // spinning at a quarter turn a second for 20 steps of 50 ms is a quarter turn, still unit
+    // length
+    Quat spin { };
+    for (int i = 0; i < 20; i++)
+    {
+        spin = integrate(spin, { 0, 0, PI / 2 }, 0.05f);
+    }
+    CHECK(near(rotate(spin, { 1, 0, 0 }), { 0, 1, 0 }));
+    CHECK(near(spin.x * spin.x + spin.y * spin.y + spin.z * spin.z + spin.w * spin.w, 1));
+}
+
+static void test_collection()
+{
+    pp::ParticleCollection<int> c(10, 4);
+    for (int i = 0; i < 6; i++)
+    {
+        *c.spawn() = i;
+    }
+    CHECK(c.size() == 6 && c.capacity() == 8); // grew 4 at a time
+    for (int i = 6; i < 10; i++)
+    {
+        *c.spawn() = i;
+    }
+    CHECK(c.capacity() == 10); // never past the maximum
+    CHECK(c.spawn() == nullptr);
+    c.kill(2); // the last moves into its place
+    CHECK(c.size() == 9 && c.items()[2] == 9);
+    c.kill(8);
+    CHECK(c.size() == 8 && c.items()[7] == 7);
+}
+
+static void test_fixed_step()
+{
+    pp::FixedStep fs;
+    CHECK(fs.advance(0.12f) == 2);
+    CHECK(near(fs.since_update(), 0.02f));
+    CHECK(fs.advance(0.03f) == 1);
+    CHECK(near(fs.since_update(), 0.0f));
+    CHECK(fs.advance(1.0f) == pp::FixedStep::max_updates); // a stall drops time
+    CHECK(fs.advance(0) == 0);
+}
+
+// Runs `seconds` of fixed updates with a parent that does not move.
+static void run(pp::Emitter &e, float seconds, const pp::Particle &parent = { })
+{
+    int n = static_cast<int>(seconds / pp::FixedStep::dt + 0.5f);
+    for (int i = 0; i < n; i++)
+    {
+        e.update(parent, pp::FixedStep::dt);
+    }
+}
+
+static pp::EmitterDef long_lived()
+{
+    pp::EmitterDef d;
+    d.life = { 100, 100 };
+    d.speed = { 0, 0 };
+    return d;
+}
+
+static void test_spawn_counts()
+{
+    pp::EmitterDef d = long_lived();
+    d.rate = 100;
+    pp::Emitter e(d, 1);
+    run(e, 1);
+    CHECK(e.particles().size() == 100);
+
+    d.rate = 10; // half a particle an update: carried over
+    pp::Emitter half(d, 1);
+    run(half, 1);
+    CHECK(half.particles().size() == 10);
+
+    d.rate = 0;
+    d.bursts = { { 0, 5 }, { 0.5f, 30 } };
+    pp::Emitter burst(d, 1);
+    run(burst, 0.25f);
+    CHECK(burst.particles().size() == 5);
+    run(burst, 0.5f);
+    CHECK(burst.particles().size() == 35);
+
+    d.start_delay = 1; // bursts count from the start
+    pp::Emitter late(d, 1);
+    run(late, 1.25f);
+    CHECK(late.particles().size() == 5);
+
+    d = long_lived();
+    d.rate = 1000;
+    d.max_particles = 50;
+    pp::Emitter capped(d, 1);
+    run(capped, 1);
+    CHECK(capped.particles().size() == 50);
+
+    d.life = { 0.5f, 0.5f };
+    d.max_particles = 1000;
+    pp::Emitter dying(d, 1);
+    run(dying, 2);
+    CHECK(dying.particles().size() == 500); // half a second's worth live at once
+    for (const pp::Particle &p : dying.particles())
+    {
+        CHECK(p.age < p.lifetime);
+    }
+}
+
+static void test_spawn_along_path()
+{
+    pp::EmitterDef d = long_lived();
+    d.rate = 200; // 10 an update
+    pp::Emitter  e(d, 1);
+    pp::Particle parent;
+    e.update(parent, pp::FixedStep::dt); // at x = 0
+    parent.position = { 10, 0, 0 };
+    e.update(parent, pp::FixedStep::dt); // moved to x = 10 during this update
+    auto ps = e.particles();
+    CHECK(ps.size() == 20);
+    for (size_t i = 10; i < 20; i++)
+    {
+        // evenly along the path, the later ones younger and further along
+        CHECK(near(ps[i].position.x, (static_cast<float>(i - 10) + 0.5f)));
+        CHECK(near(ps[i].age, pp::FixedStep::dt * (1 - (static_cast<float>(i - 10) + 0.5f) / 10)));
+    }
+}
+
+static void test_space()
+{
+    pp::EmitterDef d = long_lived();
+    d.bursts = { { 0, 1 } };
+    d.rate = 0;
+    pp::Particle parent;
+    pp::Emitter  world(d, 1);
+    d.space = pp::Space::Local;
+    pp::Emitter local(d, 1);
+    world.update(parent, pp::FixedStep::dt);
+    local.update(parent, pp::FixedStep::dt);
+    parent.position = { 10, 0, 0 };
+    world.update(parent, pp::FixedStep::dt);
+    local.update(parent, pp::FixedStep::dt);
+    CHECK(near(world.particles()[0].position, { 0, 0, 0 }));
+    CHECK(near(local.particles()[0].position, { 10, 0, 0 }));
+
+    // local particles turn with the parent too
+    d.speed = { 1, 1 };
+    pp::Emitter  turning(d, 1);
+    pp::Particle p2;
+    turning.update(p2, pp::FixedStep::dt);
+    pp::Vec3 before = turning.particles()[0].position; // up the Y axis
+    p2.orientation = pp::from_axis_angle({ 0, 0, 1 }, -PI / 2);
+    turning.update(p2, 0);
+    CHECK(near(turning.particles()[0].position, { before.y, 0, 0 }));
+    CHECK(near(turning.particles()[0].velocity, { 1, 0, 0 }));
+}
+
+static void test_spawn_settings()
+{
+    pp::EmitterDef d = long_lived();
+    d.rate = 2000;
+    d.speed = { 2, 2 };
+    d.direction = { 0, 0, 5 }; // need not be unit length
+    pp::Particle parent;
+    parent.velocity = { 1, 0, 0 }; // inherited
+    pp::Emitter e(d, 1);
+    e.update(parent, pp::FixedStep::dt);
+    for (const pp::Particle &p : e.particles())
+    {
+        CHECK(near(p.velocity, { 1, 0, 2 }));
+    }
+
+    d.spread = 30;
+    d.shape = pp::Shape::Circle;
+    d.radius = 5;
+    d.size = { 1, 3 };
+    d.color_min = { 0, 0, 0, 0 };
+    d.color_max = { 1, 1, 1, 1 };
+    pp::Emitter spread(d, 1);
+    spread.update({ }, pp::FixedStep::dt);
+    float cos30 = std::cos(30 * PI / 180);
+    for (const pp::Particle &p : spread.particles())
+    {
+        pp::Vec3 v = p.velocity, at = p.position - p.velocity * p.age;
+        CHECK(near(pp::length(v), 2));
+        CHECK(v.z / 2 >= cos30 - 1e-4f);
+        CHECK(near(at.y, 0) && pp::length(at) <= 5 + 1e-4f);
+        CHECK(p.size >= 1 && p.size <= 3);
+        CHECK(near(p.color.r, p.color.a));
+    }
+
+    d.shape = pp::Shape::Sphere;
+    pp::Emitter ball(d, 1);
+    ball.update({ }, pp::FixedStep::dt);
+    float far = 0;
+    for (const pp::Particle &p : ball.particles())
+    {
+        far = std::fmax(far, pp::length(p.position - p.velocity * p.age));
+    }
+    CHECK(far <= 5 + 1e-4f && far > 4.5f);
+}
+
+// Where a particle left from: its position wound back by its velocity over its age.
+static pp::Vec3 origin_of(const pp::Particle &p) { return p.position - p.velocity * p.age; }
+
+static void test_shapes()
+{
+    pp::EmitterDef d = long_lived();
+    d.rate = 4000; // 200 an update
+    d.speed = { 1, 1 };
+    auto spawn = [&d]()
+    {
+        pp::Emitter e(d, 3);
+        e.update({ }, pp::FixedStep::dt);
+        return std::vector<pp::Particle>(e.particles().begin(), e.particles().end());
+    };
+
+    d.shape = pp::Shape::Line;
+    d.extent = { 10, 0, 0 };
+    float lo = 0, hi = 0;
+    for (const pp::Particle &p : spawn())
+    {
+        pp::Vec3 o = origin_of(p);
+        CHECK(near(o.y, 0) && near(o.z, 0) && std::fabs(o.x) <= 5 + 1e-4f);
+        lo = std::fmin(lo, o.x);
+        hi = std::fmax(hi, o.x);
+    }
+    CHECK(lo < -4.5f && hi > 4.5f);
+
+    d.shape = pp::Shape::Box;
+    d.extent = { 2, 4, 6 };
+    for (const pp::Particle &p : spawn())
+    {
+        pp::Vec3 o = origin_of(p);
+        CHECK(std::fabs(o.x) <= 1 + 1e-4f && std::fabs(o.y) <= 2 + 1e-4f
+            && std::fabs(o.z) <= 3 + 1e-4f);
+    }
+    d.surface = true;
+    d.along_normal = true;
+    for (const pp::Particle &p : spawn())
+    {
+        // on a face, and leaving straight out of it
+        pp::Vec3 o = origin_of(p), v = p.velocity;
+        bool     on_x = near(std::fabs(o.x), 1) && near(std::fabs(v.x), 1) && o.x * v.x > 0;
+        bool     on_y = near(std::fabs(o.y), 2) && near(std::fabs(v.y), 1) && o.y * v.y > 0;
+        bool     on_z = near(std::fabs(o.z), 3) && near(std::fabs(v.z), 1) && o.z * v.z > 0;
+        CHECK(on_x || on_y || on_z);
+    }
+
+    d.shape = pp::Shape::Circle;
+    d.radius = 5;
+    for (const pp::Particle &p : spawn())
+    {
+        // a ring, each particle leaving outward along it
+        pp::Vec3 o = origin_of(p);
+        CHECK(near(pp::length(o), 5) && near(o.y, 0));
+        CHECK(near(p.velocity, o * (1.f / 5)));
+    }
+
+    d.shape = pp::Shape::Sphere;
+    d.along_normal = false; // the emitter's direction: up
+    for (const pp::Particle &p : spawn())
+    {
+        CHECK(near(pp::length(origin_of(p)), 5));
+        CHECK(near(p.velocity, { 0, 1, 0 }));
+    }
+}
+
+static void test_determinism()
+{
+    pp::EmitterDef d;
+    d.rate = 500;
+    d.spread = 45;
+    d.shape = pp::Shape::Sphere;
+    d.radius = 3;
+    pp::Emitter a(d, 7), b(d, 7), c(d, 8);
+    run(a, 1);
+    run(b, 1);
+    run(c, 1);
+    CHECK(a.particles().size() == b.particles().size());
+    bool same = true, differs = false;
+    for (size_t i = 0; i < a.particles().size(); i++)
+    {
+        same = same && near(a.particles()[i].position, b.particles()[i].position);
+        differs = differs || !near(a.particles()[i].position, c.particles()[i].position);
+    }
+    CHECK(same && differs);
+}
+
+static void test_integration()
+{
+    pp::Particle p;
+    p.velocity = { 1, 0, 0 };
+    p.acceleration = { 0, -10, 0 };
+    p.angular_velocity = { 0, 0, PI };
+    pp::integrate(p, 0.5f);
+    CHECK(near(p.velocity, { 1, -5, 0 }));
+    CHECK(near(p.position, { 0.5f, -2.5f, 0 })); // semi-implicit: the new velocity moves it
+    CHECK(near(pp::rotate(p.orientation, { 1, 0, 0 }), { 0, 1, 0 }));
+    CHECK(near(p.age, 0.5f));
+}
+
+static void test_review_fixes()
+{
+    // a huge frame time is a stall, not undefined behaviour
+    pp::FixedStep fs;
+    CHECK(fs.advance(1e10f) == pp::FixedStep::max_updates);
+    CHECK(fs.advance(INFINITY) == pp::FixedStep::max_updates);
+
+    // spin is about the particle's own axis: turned a quarter about X, a spin about its Z takes
+    // +X to +Z
+    pp::Quat q = pp::integrate(pp::from_axis_angle({ 1, 0, 0 }, PI / 2), { 0, 0, PI / 2 }, 1);
+    CHECK(near(pp::rotate(q, { 1, 0, 0 }), { 0, 0, 1 }));
+
+    // a local particle keeps its place on a parent that moves at a steady velocity
+    pp::EmitterDef d = long_lived();
+    d.space = pp::Space::Local;
+    d.rate = 0;
+    d.bursts = { { 0, 1 } };
+    pp::Emitter  e(d, 1);
+    pp::Particle parent;
+    parent.velocity = { 10, 0, 0 };
+    for (int i = 0; i < 20; i++)
+    {
+        e.update(parent, pp::FixedStep::dt);
+        parent.position += parent.velocity * pp::FixedStep::dt;
+    }
+    e.update(parent, 0);
+    CHECK(near(e.particles()[0].position, parent.position));
+}
+
+static void test_ramp()
+{
+    pp::Ramp<float> r { { { 0, 1 }, { 0.5f, 3 }, { 1, 0 } } };
+    CHECK(near(r.at(-1), 1) && near(r.at(0.25f), 2) && near(r.at(0.75f), 1.5f) && near(r.at(2), 0));
+}
+
+static void test_affectors()
+{
+    pp::Particle p;
+    p.velocity = { 2, 0, 0 };
+    p.lifetime = 2;
+    p.age = 1;
+    auto gravity = pp::make_affector(pp::Gravity { { 0, -10, 0 } });
+    auto drag = pp::make_affector(pp::Drag { 0.5f });
+    gravity->apply(p, 0.05f);
+    drag->apply(p, 0.05f);
+    // (drag settles as exp(-amount t) over the update)
+    CHECK(near(p.acceleration, { -2 * (1 - std::exp(-0.025f)) / 0.05f, -10, 0 }));
+
+    pp::Ramp<pp::Color> colors { { { 0, { 1, 0, 0, 1 } }, { 1, { 0, 0, 1, 0 } } } };
+    pp::make_affector(pp::ColorRamp { colors })->apply(p, 0.05f);
+    CHECK(near(p.color.r, 0.5f) && near(p.color.b, 0.5f) && near(p.color.a, 0.5f));
+    pp::make_affector(pp::SizeRamp { { { { 0, 2 }, { 1, 4 } } } })->apply(p, 0.05f);
+    CHECK(near(p.size, 3));
+
+    // wind: the particle takes up the air's velocity
+    pp::Particle still;
+    pp::make_affector(pp::Wind { { 10, 0, 0 }, 2 })->apply(still, 0.05f);
+    CHECK(near(still.acceleration, { 10 * (1 - std::exp(-0.1f)) / 0.05f, 0, 0 }));
+
+    // turbulence: bounded by its strength, and different from place to place
+    pp::Particle a1, a2;
+    a2.position = { 30, 0, 0 };
+    auto turb = pp::make_affector(pp::Turbulence { 10, 0.1f });
+    turb->apply(a1, 0.05f);
+    turb->apply(a2, 0.05f);
+    CHECK(pp::length(a1.acceleration) <= 10 * std::sqrt(3.f) + 1e-3f);
+    CHECK(!near(a1.acceleration, a2.acceleration));
+
+    // attraction: inverse square towards the point, softened close in; negative repels
+    pp::Particle far, close;
+    far.position = { 20, 0, 0 };
+    close.position = { 1, 0, 0 };
+    auto pull = pp::make_affector(pp::Attractor { { }, 400, 10 });
+    pull->apply(far, 0.05f);
+    pull->apply(close, 0.05f);
+    CHECK(near(far.acceleration, { -1, 0, 0 }));
+    CHECK(near(close.acceleration, { -4, 0, 0 })); // as if 10 away
+    pp::Particle pushed;
+    pushed.position = { 20, 0, 0 };
+    pp::make_affector(pp::Attractor { { }, -400, 10 })->apply(pushed, 0.05f);
+    CHECK(near(pushed.acceleration, { 1, 0, 0 }));
+
+    // strong wind and drag settle rather than blow up
+    pp::Particle gust;
+    auto         strong = pp::make_affector(pp::Wind { { 20, 0, 0 }, 100 });
+    for (int i = 0; i < 20; i++)
+    {
+        gust.acceleration = { };
+        strong->apply(gust, pp::FixedStep::dt);
+        pp::integrate(gust, pp::FixedStep::dt);
+        CHECK(gust.velocity.x >= 0 && gust.velocity.x <= 20 + 1e-3f);
+    }
+    CHECK(near(gust.velocity.x, 20));
+
+    // however strong, an attractor cannot fling a particle far in one update
+    pp::Particle flung;
+    flung.position = { 0.1f, 0, 0 };
+    pp::make_affector(pp::Attractor { { }, 1e6f, 0.1f })->apply(flung, pp::FixedStep::dt);
+    pp::integrate(flung, pp::FixedStep::dt);
+    CHECK(pp::length(flung.position) < 1);
+
+    // on an emitter: gravity pulls its particles down
+    pp::EmitterDef d = long_lived();
+    d.rate = 0;
+    d.bursts = { { 0, 1 } };
+    d.affectors = { pp::Gravity { { 0, -10, 0 } } };
+    pp::Emitter e(d, 1);
+    run(e, 1);
+    CHECK(e.particles()[0].velocity.y < -9 && e.particles()[0].position.y < -4);
+}
+
+static pp::ParticleSystemDef one_emitter(float rate, float life, float duration)
+{
+    pp::ParticleSystemDef s;
+    pp::EmitterDef        d;
+    d.rate = rate;
+    d.life = { life, life };
+    s.emitters = { d };
+    s.duration = duration;
+    return s;
+}
+
+static void run(pp::ParticleSystem &s, float seconds)
+{
+    int n = static_cast<int>(seconds / pp::FixedStep::dt + 0.5f);
+    for (int i = 0; i < n; i++)
+    {
+        s.update(pp::FixedStep::dt);
+    }
+}
+
+static void test_system_time()
+{
+    using State = pp::ParticleSystem::State;
+    // the duration ends: it finishes, the live particles die out, then it ends
+    pp::ParticleSystem s(one_emitter(100, 0.5f, 1));
+    run(s, 1);
+    CHECK(s.state() == State::Finishing && s.particle_count() == 50);
+    run(s, 0.25f);
+    CHECK(s.particle_count() == 25);
+    run(s, 0.5f);
+    CHECK(s.state() == State::Ended && s.particle_count() == 0);
+
+    // a loop comes round again: bursts fire each time, the live particles stay
+    pp::ParticleSystemDef def = one_emitter(0, 100, 1);
+    def.emitters[0].bursts = { { 0, 5 } };
+    def.loop = true;
+    pp::ParticleSystem loop(def);
+    run(loop, 2.5f);
+    CHECK(loop.state() == State::Running && loop.particle_count() == 15);
+    CHECK(near(loop.time(), 0.5f));
+    loop.finish(); // finish ends a loop too
+    CHECK(loop.state() == State::Finishing);
+
+    // pre-run: primed before the first update
+    def = one_emitter(100, 100, 10);
+    def.prerun = 1;
+    pp::ParticleSystem primed(def);
+    CHECK(primed.particle_count() == 100 && near(primed.time(), 1));
+
+    // a rate ramp over the system's time: 100 a second falling to 0 over a second makes 50
+    def = one_emitter(0, 100, 10);
+    def.emitters[0].rate_ramp = { { { 0, 100 }, { 1, 0 } } };
+    pp::ParticleSystem ramped(def);
+    run(ramped, 2);
+    CHECK(ramped.particle_count() >= 49 && ramped.particle_count() <= 51);
+}
+
+static void test_system_review_fixes()
+{
+    using State = pp::ParticleSystem::State;
+    // paused: nothing to smooth, and a move made meanwhile is not a velocity
+    pp::ParticleSystem s(one_emitter(10, 100, 10));
+    s.set_transform({ }, { });
+    s.update(0.12f);
+    s.pause();
+    s.update(0.1f);
+    CHECK(s.since_update() == 0);
+    s.set_transform({ 10, 0, 0 }, { });
+    s.update(0.1f);
+    s.run();
+    s.set_transform({ 10, 0, 0 }, { });
+    s.update(0.1f);
+    CHECK(near(s.velocity, { 0, 0, 0 }));
+
+    // a loop shorter than an update still comes round
+    pp::ParticleSystemDef def = one_emitter(0, 100, 0.001f);
+    def.loop = true;
+    pp::ParticleSystem tiny(def);
+    run(tiny, 1);
+    CHECK(tiny.time() < pp::FixedStep::dt && tiny.state() == State::Running);
+
+    // a huge pre-run is capped at a minute
+    def = one_emitter(1, 1000, 1000);
+    def.prerun = 1e9f;
+    pp::ParticleSystem primed(def);
+    CHECK(std::fabs(primed.time() - 60) < 0.01f); // (float time drifts a little over a minute)
+}
+
+static void test_system_apply()
+{
+    // new settings keep the live particles; emitters are matched by index
+    pp::ParticleSystemDef def = one_emitter(100, 100, 10);
+    pp::ParticleSystem    s(def);
+    run(s, 0.5f);
+    def.emitters[0].rate = 0;
+    def.emitters.push_back(def.emitters[0]);
+    def.emitters[1].rate = 20;
+    s.apply(def);
+    run(s, 0.5f);
+    CHECK(s.emitters().size() == 2);
+    CHECK(s.emitters()[0].particles().size() == 50 && s.emitters()[1].particles().size() == 10);
+    def.emitters[0].max_particles = 30; // a smaller pool drops the rest
+    def.emitters.pop_back();
+    s.apply(def);
+    CHECK(s.emitters().size() == 1 && s.particle_count() == 30);
+}
+
+static pp::ParticleSystemDef fireworks(size_t rockets, float rocket_life, size_t max_systems)
+{
+    pp::ParticleSystemDef spark; // each rocket: a system emitting 100 sparks a second
+    spark.duration = 100;
+    spark.emitters = { pp::EmitterDef { } };
+    spark.emitters[0].rate = 100;
+    spark.emitters[0].life = { 100, 100 };
+    pp::ParticleSystemDef def;
+    def.duration = 100;
+    def.max_systems = max_systems;
+    pp::EmitterDef launcher;
+    launcher.rate = 0;
+    launcher.bursts = { { 0, rockets } };
+    launcher.life = { rocket_life, rocket_life };
+    launcher.speed = { 10, 10 };
+    launcher.child_system = { spark };
+    def.emitters = { launcher };
+    return def;
+}
+
+static void test_child_systems()
+{
+    // three rockets fly up, each emitting its own sparks
+    pp::ParticleSystem s(fireworks(3, 10, 100));
+    run(s, 0.5f);
+    auto rockets = s.emitters()[0].children();
+    CHECK(rockets.size() == 3 && s.system_count() == 3);
+    for (const pp::ParticleSystem &r : rockets)
+    {
+        // (a child made during an update starts its own updates at the next one: 9 of the 10)
+        CHECK(r.emitters()[0].particles().size() == 45);
+        CHECK(r.position.y > 4); // moving, as a particle does
+    }
+    CHECK(s.particle_count() == 3 + 135);
+
+    // a rocket ends as a particle does: its lifetime over, it goes with its sparks
+    pp::ParticleSystem short_lived(fireworks(3, 0.3f, 100));
+    run(short_lived, 0.5f);
+    CHECK(short_lived.system_count() == 0 && short_lived.particle_count() == 0);
+
+    // the root caps the systems under it, all told
+    pp::ParticleSystem capped(fireworks(10, 10, 4));
+    run(capped, 0.5f);
+    CHECK(capped.system_count() == 4);
+
+    // and the nested ones count too: rockets that emit rockets
+    pp::ParticleSystemDef nested = fireworks(2, 10, 5);
+    nested.emitters[0].child_system[0].emitters[0] = nested.emitters[0]; // each makes 2 more
+    pp::ParticleSystem tree(nested);
+    run(tree, 0.5f);
+    CHECK(tree.system_count() == 5);
+}
+
+static void test_apply_clamps_frames()
+{
+    pp::EmitterDef d = long_lived();
+    d.rate = 2000;
+    d.texture = { "", 4, 4, pp::Frames::Random };
+    pp::Emitter e(d, 1);
+    e.update({ }, pp::FixedStep::dt);
+    d.texture.rows = 1; // 16 frames down to 4
+    e.apply(d);
+    bool in_range = true;
+    for (const pp::Particle &p : e.particles())
+    {
+        in_range = in_range && p.frame < 4;
+    }
+    CHECK(in_range);
+}
+
+static void test_flocking()
+{
+    // a particle with neighbours to either side: their pulls cancel, unless the cap lets it see
+    // only one
+    std::vector<pp::Particle> flock(3);
+    flock[1].position = { 5, 0, 0 };
+    flock[2].position = { -5, 0, 0 };
+    flock[1].velocity = { 0, 2, 0 };
+    flock[2].velocity = { 0, 2, 0 };
+    auto both = pp::make_affector(pp::Flocking { 10, 0, 1, 1, 8 });
+    both->begin(flock);
+    pp::Particle p = flock[0];
+    both->apply(p, 0.05f);
+    CHECK(near(p.acceleration, { 0, 2, 0 })); // alignment only: the middle is where it is
+
+    auto one = pp::make_affector(pp::Flocking { 10, 0, 0, 1, 1 });
+    one->begin(flock);
+    pp::Particle q = flock[0];
+    one->apply(q, 0.05f);
+    CHECK(near(std::fabs(q.acceleration.x), 5) && near(q.acceleration.y, 0));
+
+    // separation pushes apart; a neighbour past the radius is not one
+    auto                      apart = pp::make_affector(pp::Flocking { 10, 50, 0, 0, 8 });
+    std::vector<pp::Particle> pair(2);
+    pair[1].position = { 5, 0, 0 };
+    apart->begin(pair);
+    pp::Particle r = pair[0];
+    apart->apply(r, 0.05f);
+    CHECK(near(r.acceleration, { -10, 0, 0 })); // 50 / 5
+    pair[1].position = { 50, 0, 0 };
+    apart->begin(pair);
+    pp::Particle lone = pair[0];
+    apart->apply(lone, 0.05f);
+    CHECK(near(lone.acceleration, { 0, 0, 0 }));
+
+    // a twin at the very same spot is a neighbour, not itself
+    std::vector<pp::Particle> twins(2);
+    twins[1].velocity = { 4, 0, 0 };
+    auto align = pp::make_affector(pp::Flocking { 10, 0, 1, 0, 8 });
+    align->begin(twins);
+    align->apply(twins[0], 0.05f);
+    CHECK(near(twins[0].acceleration, { 4, 0, 0 }));
+
+    // far out of the grid's range: no overflow
+    std::vector<pp::Particle> far_out(1);
+    far_out[0].position = { 3e9f, 0, 0 };
+    auto tiny = pp::make_affector(pp::Flocking { 0.001f, 1, 1, 1, 8 });
+    tiny->begin(far_out);
+    tiny->apply(far_out[0], 0.05f);
+    CHECK(near(far_out[0].acceleration, { 0, 0, 0 }));
+}
+
+static void test_mesh()
+{
+    // two triangles in the XZ plane, the second 9 times the area of the first
+    std::vector<pp::Vec3> mesh = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 0, 1 }, // area 0.5, at x < 1
+        { 10, 0, 0 }, { 13, 0, 0 }, { 10, 0, 3 } };                       // area 4.5, at x >= 10
+    pp::ParticleSystemDef def = one_emitter(20000, 100, 10);
+    def.emitters[0].shape = pp::Shape::Mesh;
+    def.emitters[0].speed = { 1, 1 };
+    def.emitters[0].along_normal = true;
+    pp::ParticleSystem s(def);
+    s.set_mesh("other", mesh); // another slot's: not this emitter's
+    run(s, 0.05f);
+    for (const pp::Particle &p : s.emitters()[0].particles())
+    {
+        CHECK(near(origin_of(p), { 0, 0, 0 })); // an empty slot: from the system's origin
+    }
+    pp::ParticleSystem filled(def);
+    filled.set_mesh("mesh", mesh);
+    run(filled, 0.05f);
+    size_t big = 0, n = 0;
+    for (const pp::Particle &p : filled.emitters()[0].particles())
+    {
+        pp::Vec3 o = origin_of(p);
+        CHECK(near(o.y, 0) && near(std::fabs(p.velocity.y), 1)); // on the plane, out of it
+        bool in_small = o.x >= -1e-4f && o.z >= -1e-4f && o.x + o.z <= 1 + 1e-4f;
+        bool in_big = o.x >= 10 - 1e-4f && o.z >= -1e-4f && (o.x - 10) + o.z <= 3 + 1e-4f;
+        CHECK(in_small || in_big);
+        big += in_big;
+        n++;
+    }
+    CHECK(n == 1000 && big > 850 && big < 950); // 90% by area
+}
+
+static void test_system_controls()
+{
+    using State = pp::ParticleSystem::State;
+    pp::ParticleSystem s(one_emitter(100, 100, 10));
+    run(s, 0.5f);
+    CHECK(s.particle_count() == 50);
+    s.pause();
+    run(s, 1);
+    CHECK(s.state() == State::Paused && s.particle_count() == 50);
+    s.step();
+    CHECK(s.particle_count() == 55 && near(s.time(), 0.55f));
+    s.run();
+    run(s, 0.05f);
+    CHECK(s.particle_count() == 60);
+    s.stop();
+    CHECK(s.state() == State::Stopped && s.particle_count() == 0 && s.time() == 0);
+    run(s, 1);
+    CHECK(s.particle_count() == 0);
+    s.run();
+    run(s, 0.5f);
+    CHECK(s.particle_count() == 50);
+}
+
+static void test_system_moving()
+{
+    // given a velocity, it moves itself, and its particles inherit it
+    pp::ParticleSystemDef def = one_emitter(20, 100, 10);
+    def.emitters[0].speed = { 0, 0 };
+    pp::ParticleSystem flying(def);
+    flying.velocity = { 2, 0, 0 };
+    run(flying, 1);
+    CHECK(near(flying.position, { 2, 0, 0 }));
+    CHECK(near(flying.emitters()[0].particles()[0].velocity, { 2, 0, 0 }));
+
+    // its transform set every frame, the velocity follows from the movement
+    pp::ParticleSystem driven(def);
+    driven.set_transform({ }, { });
+    driven.update(0.1f);
+    driven.set_transform({ 1, 0, 0 }, { });
+    driven.update(0.1f);
+    CHECK(near(driven.velocity, { 10, 0, 0 }));
+    // and the frame's two updates spawn along the move, not all at its end
+    auto ps = driven.emitters()[0].particles();
+    CHECK(ps.size() == 4);
+    auto origin = [](const pp::Particle &p) { return p.position.x - p.velocity.x * p.age; };
+    CHECK(near(origin(ps[2]), 0.25f) && near(origin(ps[3]), 0.75f));
+}
+
+static pp::ParticleSystemDef everything()
+{
+    pp::ParticleSystemDef s;
+    s.duration = 2.5f;
+    s.loop = true;
+    s.prerun = 0.75f;
+    s.seed = 42;
+    pp::EmitterDef e;
+    e.shape = pp::Shape::Sphere;
+    e.radius = 1.5f;
+    e.extent = { 2, 3, 4 };
+    e.surface = true;
+    e.along_normal = true;
+    e.mesh_slot = "body";
+    e.rate = 33;
+    e.rate_ramp = { { { 0, 10 }, { 2, 0.1f } } };
+    e.bursts = { { 0.25f, 7 } };
+    e.start_delay = 0.5f;
+    e.speed = { 1, 2 };
+    e.life = { 0.3f, 0.9f };
+    e.size = { 4, 8 };
+    e.direction = { 0, 0, 1 };
+    e.spread = 12.5f;
+    e.color_min = { 0.1f, 0.2f, 0.3f, 0.4f };
+    e.color_max = { 0.5f, 0.6f, 0.7f, 0.8f };
+    e.space = pp::Space::Local;
+    e.max_particles = 123;
+    e.affectors = { pp::Gravity { { 0, -3, 0 } }, pp::Drag { 0.25f },
+        pp::ColorRamp { { { { 0, { 1, 1, 1, 1 } }, { 1, { 0, 0, 0, 0 } } } } },
+        pp::SizeRamp { { { { 0, 1 }, { 1, 0 } } } }, pp::Wind { { 1, 2, 3 }, 0.75f },
+        pp::Turbulence { 12, 0.25f }, pp::Attractor { { 4, 5, 6 }, -50, 2 },
+        pp::Flocking { 15, 40, 2, 0.75f, 5 } };
+    e.texture = { "flame.png", 4, 2, pp::Frames::OverLife };
+    e.blend = pp::Blend::Alpha;
+    e.facing = pp::Facing::Velocity;
+    s.max_systems = 77;
+    pp::EmitterDef spark;
+    spark.child_system = { pp::ParticleSystemDef { } };
+    spark.child_system[0].duration = 0.5f;
+    spark.child_system[0].emitters = { pp::EmitterDef { } };
+    s.emitters = { e, spark };
+    return s;
+}
+
+static bool error_says(const std::string &text, const std::string &part)
+{
+    pp::ParticleSystemDef def;
+    std::string           error;
+    bool                  ok = pp::from_json(text, def, error);
+    if (ok || error.find(part) == std::string::npos)
+    {
+        std::fprintf(stderr, "  error was: %s\n", ok ? "(loaded)" : error.c_str());
+        return false;
+    }
+    return true;
+}
+
+static void test_json(const std::string &dir)
+{
+    // every field survives a round trip
+    std::string           text = pp::to_json(everything()), error;
+    pp::ParticleSystemDef back;
+    CHECK(pp::from_json(text, back, error));
+    CHECK(pp::to_json(back) == text);
+
+    // keys left out keep their defaults
+    CHECK(pp::from_json(R"({"emitters": [{"rate": 5}]})", back, error));
+    CHECK(back.emitters.size() == 1 && back.emitters[0].rate == 5);
+    CHECK(pp::to_json(back)
+        == pp::to_json(pp::ParticleSystemDef { .emitters = { []
+                                                   {
+                                                       pp::EmitterDef e;
+                                                       e.rate = 5;
+                                                       return e;
+                                                   }() } }));
+
+    // bad files say what is wrong, and where
+    CHECK(error_says("{", "parse"));
+    CHECK(error_says(R"({"emitters": [{}, {"shape": "cube"}]})", "emitters[1].shape"));
+    CHECK(error_says(R"({"emitters": [{"rate": "fast"}]})", "emitters[0].rate"));
+    CHECK(error_says(R"({"emitters": [{"affectors": [{"type": "magic"}]}]})", "affectors[0]"));
+    CHECK(error_says(R"({"emitters": [{"rate_ramp": [[1, 0], [0, 1]]}]})", "in order"));
+    CHECK(error_says(R"({"duration": [1]})", "duration"));
+    CHECK(error_says("[1, 2]", "object"));
+    std::string deep = "{}";
+    for (int i = 0; i < 20; i++)
+    {
+        deep = R"({"emitters": [{"child_system": )" + deep + "}]}";
+    }
+    CHECK(error_says(deep, "nested deeper"));
+    CHECK(error_says(R"({"emitters": null})", "emitters"));
+    CHECK(error_says(R"({"emitters": [{"bursts": [{"time": 0, "count": -1}]}]})", "count"));
+    CHECK(error_says(R"({"emitters": [{"max_particles": -5}]})", "max_particles"));
+    CHECK(error_says(R"({"emitters": [{"texture": {"columns": 70000}}]})", "columns"));
+
+    // files
+    std::string path = dir + "/runtime_test.json";
+    CHECK(pp::save(everything(), path, error));
+    CHECK(pp::load(path, back, error) && pp::to_json(back) == text);
+    CHECK(!pp::load(dir + "/missing.json", back, error)
+        && error.find("missing.json") != std::string::npos);
+}
+
+static void test_frames()
+{
+    pp::EmitterDef d = long_lived();
+    d.rate = 2000;
+    d.texture = { "", 4, 2, pp::Frames::Random };
+    pp::Emitter e(d, 1);
+    e.update({ }, pp::FixedStep::dt);
+    bool in_range = true, varied = false;
+    for (const pp::Particle &p : e.particles())
+    {
+        in_range = in_range && p.frame < 8;
+        varied = varied || p.frame != e.particles()[0].frame;
+    }
+    CHECK(in_range && varied);
+
+    d.life = { 1, 1 };
+    d.rate = 0;
+    d.bursts = { { 0, 1 } };
+    d.texture.frames = pp::Frames::OverLife;
+    pp::Emitter life(d, 1);
+    run(life, 0.55f); // 55% of its life: frame 4 of 0 to 7
+    CHECK(life.particles()[0].frame == 4);
+
+    // a grid too big for a uint16 frame is capped, not wrapped
+    d.texture = { "", 65535, 65535, pp::Frames::OverLife };
+    pp::Emitter big(d, 1);
+    run(big, 0.95f);
+    CHECK(big.particles()[0].frame > 60000);
+}
+
+int main(int argc, char **argv)
+{
+    test_json(argc > 1 ? argv[1] : ".");
+    test_frames();
+    test_review_fixes();
+    test_ramp();
+    test_affectors();
+    test_system_time();
+    test_system_controls();
+    test_flocking();
+    test_child_systems();
+    test_apply_clamps_frames();
+    test_system_apply();
+    test_system_review_fixes();
+    test_system_moving();
+    test_math();
+    test_collection();
+    test_fixed_step();
+    test_integration();
+    test_spawn_counts();
+    test_spawn_along_path();
+    test_space();
+    test_spawn_settings();
+    test_determinism();
+    test_shapes();
+    test_mesh();
+    if (failures)
+    {
+        std::fprintf(stderr, "runtime_test: %d failure(s)\n", failures);
+        return 1;
+    }
+    std::printf("runtime_test: ok\n");
+    return 0;
+}

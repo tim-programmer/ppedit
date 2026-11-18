@@ -1,0 +1,276 @@
+# ppedit design
+
+Status: agreed, no open questions. Not built yet; see the implementation plan at the end.
+
+## Goals
+
+- A particle runtime a game can embed, and ppedit, an editor built on it.
+- C++. gpuic stays a C library and is called from C++ as it is. The current C code (`particles.c`,
+  `io.c`, `main.c`) is a prototype to port from, not a base to keep.
+
+## Layers
+
+| Layer   | Contains | Depends on |
+|---------|----------|------------|
+| runtime | definitions, instances, simulation, JSON file format | the C++ standard library, nlohmann/json (only inside the loader's `.cpp`, for compile times) |
+| render  | GPU drawing of running systems (plain OpenGL 3.3) into the caller's framebuffer | runtime |
+| editor  | the ppedit UI, mesh import; shows the viewport in a `gp_custom` | runtime, render, gpuic, assimp (from step 7.5) |
+
+A game takes runtime, and render if it draws with GL.
+
+## Definitions and instances
+
+What the editor edits and saves is a **definition**: `ParticleSystemDef`, `EmitterDef`,
+`AffectorDef`. A game loads definitions and makes **instances** from them, any number of times. The
+classes below are the instances.
+
+Definitions are saved as JSON, nested as the model is: a system holds its emitters, an emitter its
+affectors and, for child systems, the child `ParticleSystemDef`.
+
+## Game API
+
+- Load a definition; make an instance from it.
+- Move it, one of two ways: set its transform every frame (attached to a bone: a wand), and its
+  velocity is worked out from the movement; or give it a velocity once and let it move itself, as
+  any particle does (a firebolt). Either way emitted particles inherit the velocity.
+- Fill its mesh slots (see Shapes), once or every frame.
+- The controls (see Time); in particular **finish** when the firebolt hits.
+- Update it with the frame time; draw it through render.
+
+The game does its own collisions and starts the impact effect (a new instance) where they happen.
+
+## Model
+
+```
+ParticleSystem : Particle  (moves like a particle; can itself be emitted)
+ └─ Emitter*               (spawns particles, or child ParticleSystems)
+     ├─ Affector*          (changes its particles over time)
+     └─ ParticleCollection (holds its live particles)
+```
+
+### Particle
+
+The base of things: one live point with these properties.
+
+| Property         | Notes |
+|------------------|-------|
+| position         | |
+| velocity         | Its direction is the direction of travel, so no separate `direction`. |
+| acceleration     | Cleared at the start of each update, summed by affectors (gravity, wind...), then integrated. The last update's sum is kept, for smoothing. |
+| orientation      | A quaternion (2D is 3D with z = 0). |
+| angular velocity | Spin. "Rotation" is orientation plus angular velocity. |
+| color            | |
+| size             | |
+| age, lifetime    | Age runs to lifetime, then the particle dies. Ramps use `age / lifetime`. |
+| frame            | `uint16`, the frame of the emitter's texture atlas it shows. |
+
+### ParticleSystem
+
+Derives from `Particle`: it has a position, velocity, lifetime and so on, so it moves and is affected
+like any particle, and a child system dies like one. It owns emitters, which emit from wherever the
+system is. An emitter can emit child ParticleSystems (fireworks: each spark is a system with its own
+emitter).
+
+The root system is not a particle of anything, so its lifetime does not apply; it has a
+**duration** instead. When it runs out, the system finishes: no new spawns, and live particles
+and child systems live out their lives, then it ends. Unless the root's `loop` flag is set: then its
+time goes back to 0 and emission carries on, keeping the live particles (a campfire loops, an
+explosion runs once). Calling **finish** ends a looping system too: that is how a game puts the
+campfire out. A child system ends as a particle does, when its lifetime runs out.
+
+The total number of live systems under one root is capped (a setting on the root), so nesting
+cannot run away. Spawns past the cap are dropped.
+
+### Ownership
+
+Each object owns what is under it by value or `std::unique_ptr`: a system its emitters, an emitter
+its affectors and its collection. Nothing points back up. An update passes the parent's motion
+down (`emitter.update(const Particle& parent, dt)`; a system is a `Particle`), so child systems can be moved in their vector (on growth, or when a
+dead one is replaced by the last) without leaving a pointer dangling.
+
+### Emitter
+
+Spawns into its collection. Holds:
+
+- what it emits: particles, or child systems (a `ParticleSystemDef`)
+- a shape to spawn in, placed, turned and moved by the system (see Shapes)
+- a start delay on the system's timeline (the summoning circle, then the runes, then the creature)
+- spawn settings: rate or bursts, initial speed, direction, spread, life, size and color ranges.
+  New particles take these, plus the system's own velocity. The rate can follow a ramp over the
+  system's time (falling as flames die down), the same ramp type as the affectors use. Other
+  settings get ramps when an effect needs them.
+- space: world (default; particles stay where spawned, a smoke trail) or local (particles move with
+  the system, a jet flame). This only decides what live particles do, not where the shape is.
+- texture: one per emitter definition, a grid of frames (an atlas; one frame is a plain texture).
+  Each particle picks a random frame (runes) or plays the frames over its life (flames).
+- blend: additive (sparks, fire; the default) or alpha (smoke)
+- facing: towards the camera (default), flat in a plane of the system (a circle on the floor), or
+  stretched along the velocity (sparks)
+- its affectors
+
+All live instances of one `EmitterDef` (say the emitter of 100 firework sparks) are drawn in one
+call.
+
+### Shapes
+
+| Shape  | Spawns |
+|--------|--------|
+| point  | at the point |
+| line   | along one segment |
+| circle | inside (a disc) or on the edge (a ring) |
+| box    | inside or on the surface |
+| sphere | inside (a ball) or on the surface (a shell) |
+| mesh   | anywhere on the surface: a triangle picked with odds by area, then a point on it |
+
+Particles leave in the emitter's direction and spread by default, or optionally along the shape's
+normal (outward from a ring or a sphere's surface, the triangle's normal on a mesh).
+
+A mesh shape names a **slot**; the definition does not hold the triangles. The game fills the slot
+per instance, and can refill it every frame (a skinned creature). Only the root system's emitters
+have slots: a mesh shape inside a child system is not supported yet. The editor fills it from an assimp
+import, so any format assimp reads works.
+
+Particles do not crawl over a mesh. "Purple particles travelling over the creature" is spawned on
+the surface in local space, with short lives and a small sideways velocity, so the form shimmers.
+Revisit if that does not look right.
+
+### ParticleCollection
+
+Holds the live particles of one emitter, as `ParticleCollection<Particle>` or
+`ParticleCollection<ParticleSystem>` (a `std::vector<T>`). Grows in increments up to a maximum set
+when it is made; when full, new particles are dropped. Dead ones are removed by moving the last one
+into their place.
+
+### Affector
+
+`virtual void apply(Particle& p, float dt)`, called for each particle of its emitter, every update.
+Before that, `virtual void begin(std::span<const Particle> all)` (empty by default) lets an
+affector look at the whole collection: flocking builds its neighbour grid there.
+So the same affector runs on plain particles and child systems. The cost is a virtual call per
+particle per affector (10 M a second at 100k particles, 5 affectors, 20 updates a second); a
+batched `apply` can be added if a profile asks for it.
+
+- color ramp, size ramp (stops at `age / lifetime` points, linear between)
+- gravity, drag, wind, turbulence
+- attraction / repulsion to a point
+- flocking: neighbours found through a grid, with a cap on interactions per particle
+
+Applied in the order they are listed on the emitter. Order matters only for affectors that set a
+value (a color ramp after a color tint); ones that add to acceleration give the same result in any
+order.
+
+## Time
+
+- Fixed updates, 20 per second, run from an accumulator of frame time. At most a few updates per
+  frame (a stall drops time rather than freezing to catch up).
+- Fractional spawns carry over to the next update. Spawns within one update get staggered ages,
+  and are placed along the line from the emitter's previous position to its current one. So a
+  steady stream does not come out in clumps, and a fast wand leaves a line, not dots.
+- Integration is semi-implicit Euler. Attraction is softened (a minimum distance), so a fast
+  particle near the point does not get a huge kick in one 50 ms step.
+- Drawing smooths between updates: each particle is drawn at
+  `position + velocity * t + acceleration * t² / 2`, where `t` is the time since the last update
+  (in the vertex shader; 0 while paused). This draws up to 50 ms ahead of the simulation, so a
+  sudden change (a particle dying, a sharp attraction kick) can show a small jump. Accepted: the
+  alternative, drawing between the last two updates, needs the previous state kept and adds
+  50 ms of lag.
+- Controls on a system: **run**; **pause** (freeze, keep everything); **step** (one update while
+  paused); **stop** (clear all particles, time back to 0); **finish** (no new spawns; live
+  particles die out, then the system ends).
+- **Pre-run:** a system can run for N ms (in fixed updates) before it is first shown, so it starts
+  primed instead of empty.
+
+## Cameras
+
+2D is 3D with z = 0 under an orthographic camera looking down -Z. Looking along another axis later
+is mostly UI work.
+
+## Rendering
+
+The render layer draws instanced quads into whatever framebuffer the caller has bound, with the
+caller's view and projection matrices, in plain OpenGL 3.3, so a game draws particles into its own
+scene. Particles are depth-tested against the scene but do not write depth. Additive emitters need
+no sorting; alpha emitters are sorted back to front each frame. One draw call per emitter
+definition.
+
+The editor binds a texture and depth buffer of its own and shows the texture through gpuic's
+`gp_custom` element (gpuic `a28664b`).
+
+OpenGL only: no Vulkan path, and the prototype's CPU splat renderer is dropped.
+
+## Use cases
+
+### Fireball
+
+> In a 3D world, a mage casts a spell. The animation plays: the wand swirls around a circle over
+> his head, sparks come from the wand and it leaves a faint trail overhead. At the flick of his
+> wrist the firebolt erupts and travels forward, smoke coming from its path, hitting the target,
+> with a shower of sparks and flames engulfing it, before dying down.
+
+### Summon
+
+> In a 3D world, the player casts a summon spell. Esoteric runes rise around the edges of the
+> summoning circle that appears on the floor. The creature materialises, with purple particles
+> travelling over its form as it solidifies.
+
+### Walkthrough
+
+| Beat | How |
+|------|-----|
+| Effect follows the wand as it swirls | the swirl is the game's animation; the game sets the system's transform from the wand |
+| Sparks and a faint trail from the wand | world-space emitters; spawns placed along the wand's path |
+| Firebolt erupts and flies | the game starts an instance and gives it a velocity |
+| Smoke along its path | world-space emitter, alpha blend |
+| Firebolt and smoke in the scene | drawn into the game's framebuffer, depth-tested |
+| Hits the target | the game detects it and finishes the firebolt: the smoke lives out |
+| Shower of sparks at impact | the game starts an impact instance there; burst emitter, facing along velocity |
+| Flames engulf the target | mesh-shape emitter, the target's mesh in the slot, local space, flame frames over life |
+| Dying down | the rate follows a ramp over the system's time |
+| Circle appears on the floor | one big particle, flat facing, rune texture |
+| Runes rise around the edge | circle shape, ring, upward velocity, a random rune frame each |
+| Circle, then runes, then creature | emitter start delays |
+| Purple particles over the creature | mesh slot refilled every frame, local space, short lives, sideways velocity |
+| Creature solidifies | the game's own shader, not ours |
+
+Not covered on purpose: trails as ribbons (a connected strip behind a particle). Dense world-space
+particles placed along the path draw the wand's trail well enough.
+
+## Implementation plan
+
+Each step builds, passes its tests and is formatted (`tools/check_format.sh --fix`) before the
+next starts. The C prototype stays runnable until step 6 replaces it, then it is deleted.
+
+1. **Project.** C++20 (`std::span`) in CMake: `ppruntime` (static library), `pprender`,
+   `ppedit`, and a test executable under CTest. Pin gpuic to `a28664b`. Adapt
+   `.clang-format` and `tools/check_format.sh` to `.cpp`/`.hpp`.
+2. **Particles and emitters.** `Particle` (all its properties), `ParticleCollection<T>`, and
+   `Emitter` with point, circle and sphere shapes, rate and bursts, all spawn ranges, start delay,
+   world and local space, spawns along the path, integration including orientation by angular
+   velocity. The emitter's parent is a plain `Particle` here, which tests move by hand. Fixed 20 Hz
+   updates with the accumulator. Tests: spawn counts, staggered ages and positions along the path,
+   local vs world space, pool growth and cap, seeded determinism.
+3. **Systems and affectors.** `ParticleSystem` with duration, loop, run / pause / step / stop /
+   finish, pre-run, the game API's two ways of moving, the `Affector` base (`begin`, `apply`),
+   and the prototype's affectors: gravity,
+   drag, color ramp, size ramp. A rate ramp over system time. Tests: duration and loop,
+   the five controls, pre-run, velocity from movement, each affector.
+4. **Definitions and JSON.** `ParticleSystemDef`, `EmitterDef` (texture, blend, facing),
+   `AffectorDef`, instancing from them, and load / save with nlohmann/json. Tests: save then load
+   gives the same definition; bad files fail with a message.
+5. **GL renderer, in a new editor shell.** `main.cpp` opens a window with only a `gp_custom`
+   viewport showing a default system, and the play controls. The renderer: instanced quads into
+   the bound framebuffer with given matrices, depth-tested; additive and sorted alpha blending;
+   the three facings (camera and flat turned by the particle's orientation; velocity follows
+   the velocity alone); atlas frames; smoothing between updates in the vertex shader; one draw call
+   per emitter definition. Checked by the state line (renderer, first frame, shader errors), no
+   screenshot rig.
+6. **Editor panel.** Edit the definition (a system, its emitters, their affectors), save and load
+   it. Then delete the C prototype.
+7. **Extras,** one at a time, each with its own tests:
+   1. the remaining shapes (line, box), volume / surface, emit along the normal
+   2. wind, turbulence, attraction / repulsion
+   3. child systems, with the total-count cap
+   4. flocking, with its grid and interaction cap
+   5. mesh shapes: slots in the runtime, assimp import in the editor
+
+Not planned: Vulkan, other camera axes, batched `apply`, ribbon trails. Each waits for a need.

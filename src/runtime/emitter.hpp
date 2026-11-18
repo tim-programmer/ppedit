@@ -1,0 +1,170 @@
+// Spawns particles into its collection and moves them (DESIGN.md, Emitter).
+#pragma once
+
+#include "affector.hpp"
+#include "collection.hpp"
+#include "particle.hpp"
+#include "ramp.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace pp
+{
+
+class ParticleSystem;
+struct ParticleSystemDef;
+
+struct Range
+{
+    float min = 0, max = 0;
+};
+
+enum class Shape
+{
+    Point,
+    Circle, // in the parent's XZ plane: a disc, or its edge (a ring)
+    Sphere, // a ball, or its surface (a shell)
+    Line,   // one segment along the parent's X axis, `extent.x` long, centred
+    Box,    // `extent` in size, centred: inside, or on its faces
+    Mesh,   // anywhere on the triangles the game puts in the slot `mesh_slot`
+};
+
+enum class Space
+{
+    World, // live particles stay where they were spawned
+    Local, // live particles move with the parent
+};
+
+enum class Blend
+{
+    Additive, // light: sparks, fire
+    Alpha,    // cover: smoke; drawn back to front
+};
+
+enum class Facing
+{
+    Camera,   // towards the camera
+    Flat,     // in the parent's XZ plane: a circle on the floor
+    Velocity, // stretched along the velocity: sparks
+};
+
+enum class Frames
+{
+    Random,   // each particle shows one frame, picked at spawn
+    OverLife, // each particle plays the frames from birth to death
+};
+
+// An image of `columns` x `rows` frames; 1 x 1 is a plain texture.
+struct Texture
+{
+    std::string path;
+    uint16_t    columns = 1, rows = 1;
+    Frames      frames = Frames::Random;
+};
+
+struct Burst
+{
+    float  time = 0; // seconds after the emitter starts
+    size_t count = 0;
+};
+
+struct EmitterDef
+{
+    Shape              shape = Shape::Point;
+    float              radius = 0;           // circle, sphere
+    Vec3               extent { 1, 1, 1 };   // line (x), box
+    bool               surface = false;      // on the shape's surface, not inside it
+    bool               along_normal = false; // leave along the shape's normal, not `direction`
+    std::string        mesh_slot = "mesh";   // the name the game fills (ParticleSystem::set_mesh)
+    float              rate = 10;            // particles per second
+    Ramp<float>        rate_ramp; // over the system's time, in seconds; replaces `rate` when set
+    std::vector<Burst> bursts;
+    float              start_delay = 0; // seconds on the system's timeline
+    Range              speed { 1, 1 }, life { 1, 1 }, size { 1, 1 };
+    Vec3               direction { 0, 1, 0 }; // in the parent's frame
+    float              spread = 0;            // cone half-angle, degrees
+    Color              color_min, color_max;  // each particle picks a point between them
+    Space              space = Space::World;
+    size_t             max_particles = 1000;
+    std::vector<AffectorDef> affectors; // applied in this order
+    // Empty: it emits particles. One: it emits these systems, each moving and dying as a particle
+    // does (fireworks: each spark a system with its own emitter).
+    std::vector<ParticleSystemDef> child_system;
+    Texture                        texture;
+    Blend                          blend = Blend::Additive;
+    Facing                         facing = Facing::Camera;
+};
+
+// A small, seedable generator: the same seed gives the same effect on every platform.
+class Rng
+{
+public:
+    explicit Rng(uint32_t seed)
+        : s_(seed ? seed : 1)
+    {
+    }
+    float next() // [0, 1)
+    {
+        s_ ^= s_ << 13;
+        s_ ^= s_ >> 17;
+        s_ ^= s_ << 5;
+        return static_cast<float>(s_ >> 8) * (1.f / 16777216.f);
+    }
+    float in(Range r) { return r.min + (r.max - r.min) * next(); }
+
+private:
+    uint32_t s_;
+};
+
+class Emitter
+{
+public:
+    Emitter(const EmitterDef &def, uint32_t seed);
+    Emitter(Emitter &&) noexcept;
+    Emitter &operator=(Emitter &&) noexcept;
+    ~Emitter();
+
+    // One fixed update. `parent` is where the emitter is: a system, or any particle. A new child
+    // system takes one from `systems_left`, and is not made at 0; null: no limit.
+    void update(const Particle &parent, float dt, size_t *systems_left = nullptr);
+
+    void set_emitting(bool on) { emitting_ = on; } // off: no new spawns, live particles go on
+    void apply(const EmitterDef &def);             // new settings; the live particles go on
+    void reset();                                  // no particles, time 0, emitting
+    void restart_time(); // time 0 (a loop): bursts and the start delay come round again
+    // The mesh shape's triangles, 3 corners each, in the parent's frame. Kept until replaced.
+    void set_mesh(std::span<const Vec3> corners);
+
+    std::span<const Particle>       particles() const { return particles_.items(); }
+    std::span<const ParticleSystem> children() const;
+    const EmitterDef               &def() const { return def_; }
+
+private:
+    void spawn(const Particle &parent, Vec3 origin, float age, size_t *systems_left);
+    template <class T> void carry(ParticleCollection<T> &c, Quat turn, const Particle &parent);
+    template <class T>
+    void live(
+        ParticleCollection<T> &c, std::span<const Particle> all, float dt, size_t *systems_left);
+
+    EmitterDef                             def_;
+    Rng                                    rng_;
+    ParticleCollection<Particle>           particles_;
+    ParticleCollection<ParticleSystem>     children_;
+    std::vector<Particle>                  bases_;     // the children, as particles, for begin()
+    std::vector<Vec3>                      mesh_;      // corners, 3 a triangle
+    std::vector<float>                     mesh_area_; // running total of the triangles' areas
+    std::vector<std::unique_ptr<Affector>> affectors_;
+    bool                                   emitting_ = true;
+    int                                    frames_ = 1; // in the texture atlas
+    float                                  time_ = 0;   // on the system's timeline
+    float                                  debt_ = 0;   // fractional spawns carried over
+    bool                                   has_prev_ = false;
+    Vec3                                   prev_position_;
+    Quat                                   prev_orientation_;
+};
+
+} // namespace pp

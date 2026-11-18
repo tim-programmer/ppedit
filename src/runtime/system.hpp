@@ -1,0 +1,89 @@
+// A particle system: moves like a particle, owns emitters (DESIGN.md, ParticleSystem, Game API,
+// Time).
+#pragma once
+
+#include "emitter.hpp"
+#include "fixed_step.hpp"
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace pp
+{
+
+struct ParticleSystemDef
+{
+    std::vector<EmitterDef> emitters;
+    float                   duration = 5; // seconds; then it finishes, or starts again if `loop`
+    bool                    loop = false;
+    float                   prerun = 0; // seconds run before it is first shown (a root only)
+    uint32_t                seed = 1;
+    size_t max_systems = 1000; // live child systems under it, all told (a root only)
+};
+
+class ParticleSystem : public Particle
+{
+public:
+    enum class State
+    {
+        Running,
+        Paused,
+        Stopped,   // cleared, at time 0, until run
+        Finishing, // no new spawns; live particles die out
+        Ended,
+    };
+
+    explicit ParticleSystem(const ParticleSystemDef &def);
+    // A child system, emitted as the particle `as` (an emitter makes these).
+    ParticleSystem(const ParticleSystemDef &def, const Particle &as, uint32_t seed);
+
+    // New settings, while it runs: the live particles go on (an editor's changes). Emitters are
+    // matched by index; added ones start empty, removed ones take their particles with them.
+    void apply(const ParticleSystemDef &def);
+
+    // Game API: move it by setting its transform every frame (velocity follows from the movement),
+    // or set `velocity` once and let it move itself.
+    void set_transform(Vec3 position, Quat orientation);
+
+    // Fills the mesh slot `slot` of its emitters: triangles, 3 corners each, in the system's own
+    // frame. Once, or every frame for a mesh that moves (a skinned creature). Only this system's
+    // own emitters: a mesh shape inside a child system has no mesh, and spawns at its origin.
+    void set_mesh(const std::string &slot, std::span<const Vec3> corners);
+
+    // Adds a frame's time and runs the fixed updates it makes up.
+    void update(float frame_dt);
+
+    void run();
+    void pause();
+    void step(); // one fixed update, while paused
+    void stop();
+    void finish();
+
+    State                    state() const { return state_; }
+    float                    time() const { return time_; } // on the timeline, from 0 to duration
+    float                    since_update() const { return clock_.since_update(); }
+    std::span<const Emitter> emitters() const { return emitters_; }
+    size_t                   particle_count() const;      // child systems count, with theirs
+    size_t                   system_count() const;        // the child systems under it, all told
+    const ParticleSystemDef &def() const { return def_; } // as applied: clamped where it must be
+
+    // One fixed update of a child system, which its emitter has already moved.
+    void update_as_child(size_t *systems_left) { tick(*this, systems_left); }
+
+private:
+    void restart();                           // cleared, at time 0, then pre-run
+    void fixed_update(const Particle &where); // a root's: works out the systems left
+    void tick(const Particle &where, size_t *systems_left);
+
+    ParticleSystemDef    def_;
+    std::vector<Emitter> emitters_;
+    FixedStep            clock_;
+    State                state_ = State::Running;
+    float                time_ = 0;
+    bool                 driven_ = false; // the game sets the transform
+    Vec3                 frame_start_;    // where it was at the last frame, when driven
+};
+
+} // namespace pp

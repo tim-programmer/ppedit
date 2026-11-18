@@ -1,0 +1,286 @@
+#include "renderer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+namespace pp
+{
+
+namespace
+{
+
+    // Each instance is one Particle, read straight from the emitter's array; the quad's corner
+    // comes from gl_VertexID. Drawn where the particle will be `u_t` after the last update.
+    const char *vs_src = R"(#version 330 core
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec3 a_vel;
+layout(location = 2) in vec3 a_acc;
+layout(location = 3) in vec4 a_rot;
+layout(location = 4) in vec4 a_color;
+layout(location = 5) in float a_size;
+layout(location = 6) in uint a_frame;
+uniform mat4 u_view, u_proj;
+uniform float u_t;
+uniform int u_facing; // 0 camera, 1 flat, 2 velocity
+uniform vec2 u_grid;  // atlas columns, rows
+uniform vec3 u_eye;
+out vec2 v_uv;
+out vec4 v_color;
+vec3 qrot(vec4 q, vec3 v) { vec3 t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
+void main() {
+  vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1), k = c - 0.5;
+  vec3 v = a_vel + a_acc * u_t;
+  vec3 p = a_pos + a_vel * u_t + 0.5 * a_acc * u_t * u_t;
+  vec3 off;
+  if (u_facing == 0) {
+    vec3 right = vec3(u_view[0][0], u_view[1][0], u_view[2][0]);
+    vec3 up = vec3(u_view[0][1], u_view[1][1], u_view[2][1]);
+    vec3 s = qrot(a_rot, vec3(k, 0.0));
+    off = (right * s.x + up * s.y) * a_size;
+  } else if (u_facing == 1) {
+    off = qrot(a_rot, vec3(k.x, 0.0, k.y)) * a_size;
+  } else {
+    float len = length(v);
+    vec3 d = len > 1e-5 ? v / len : vec3(0.0, 1.0, 0.0);
+    vec3 side = cross(d, p - u_eye);
+    side = length(side) > 1e-5 ? normalize(side) : vec3(1.0, 0.0, 0.0);
+    off = side * k.x * a_size + d * k.y * (a_size + len * 0.05);
+  }
+  gl_Position = u_proj * u_view * vec4(p + off, 1.0);
+  float f = float(a_frame);
+  vec2 cell = vec2(mod(f, u_grid.x), floor(f / u_grid.x));
+  v_uv = (cell + vec2(c.x, 1.0 - c.y)) / u_grid;
+  v_color = a_color;
+}
+)";
+
+    // Premultiplied out: additive blends with (ONE, ONE), alpha with (ONE, ONE_MINUS_SRC_ALPHA).
+    const char *fs_src = R"(#version 330 core
+in vec2 v_uv;
+in vec4 v_color;
+uniform sampler2D u_tex;
+out vec4 o;
+void main() {
+  vec4 t = texture(u_tex, v_uv);
+  float a = v_color.a * t.a;
+  o = vec4(v_color.rgb * t.rgb * a, a);
+}
+)";
+
+    std::string compile(const gl::Functions &gl, unsigned type, const char *src, unsigned &out)
+    {
+        out = gl.CreateShader(type);
+        gl.ShaderSource(out, 1, &src, nullptr);
+        gl.CompileShader(out);
+        int ok = 0;
+        gl.GetShaderiv(out, gl::COMPILE_STATUS, &ok);
+        if (ok)
+        {
+            return { };
+        }
+        char log[1024] = { };
+        gl.GetShaderInfoLog(out, sizeof log, nullptr, log);
+        return std::string(type == gl::VERTEX_SHADER ? "vertex" : "fragment") + " shader: " + log;
+    }
+
+} // namespace
+
+Renderer::Renderer(gl::GetProc get_proc)
+{
+    if (const char *missing = gl::load(gl_, get_proc))
+    {
+        error_ = std::string("no ") + missing;
+        return;
+    }
+    unsigned vs = 0, fs = 0;
+    error_ = compile(gl_, gl::VERTEX_SHADER, vs_src, vs);
+    if (error_.empty())
+    {
+        error_ = compile(gl_, gl::FRAGMENT_SHADER, fs_src, fs);
+    }
+    if (error_.empty())
+    {
+        program_ = gl_.CreateProgram();
+        gl_.AttachShader(program_, vs);
+        gl_.AttachShader(program_, fs);
+        gl_.LinkProgram(program_);
+        int ok = 0;
+        gl_.GetProgramiv(program_, gl::LINK_STATUS, &ok);
+        if (!ok)
+        {
+            char log[1024] = { };
+            gl_.GetProgramInfoLog(program_, sizeof log, nullptr, log);
+            error_ = std::string("link: ") + log;
+        }
+    }
+    gl_.DeleteShader(vs);
+    gl_.DeleteShader(fs);
+    if (!error_.empty())
+    {
+        return;
+    }
+    u_view_ = gl_.GetUniformLocation(program_, "u_view");
+    u_proj_ = gl_.GetUniformLocation(program_, "u_proj");
+    u_t_ = gl_.GetUniformLocation(program_, "u_t");
+    u_facing_ = gl_.GetUniformLocation(program_, "u_facing");
+    u_grid_ = gl_.GetUniformLocation(program_, "u_grid");
+    u_eye_ = gl_.GetUniformLocation(program_, "u_eye");
+    u_tex_ = gl_.GetUniformLocation(program_, "u_tex");
+
+    // The instance layout is Particle's own.
+    gl_.GenVertexArrays(1, &vao_);
+    gl_.BindVertexArray(vao_);
+    gl_.GenBuffers(1, &vbo_);
+    gl_.BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    const int stride = sizeof(Particle);
+    auto      attr = [&](unsigned loc, int n, size_t offset)
+    {
+        gl_.EnableVertexAttribArray(loc);
+        gl_.VertexAttribPointer(
+            loc, n, gl::FLOAT, 0, stride, reinterpret_cast<const void *>(offset));
+        gl_.VertexAttribDivisor(loc, 1);
+    };
+    attr(0, 3, offsetof(Particle, position));
+    attr(1, 3, offsetof(Particle, velocity));
+    attr(2, 3, offsetof(Particle, acceleration));
+    attr(3, 4, offsetof(Particle, orientation));
+    attr(4, 4, offsetof(Particle, color));
+    attr(5, 1, offsetof(Particle, size));
+    gl_.EnableVertexAttribArray(6);
+    gl_.VertexAttribIPointer(6, 1, gl::UNSIGNED_SHORT, stride,
+        reinterpret_cast<const void *>(offsetof(Particle, frame)));
+    gl_.VertexAttribDivisor(6, 1);
+
+    // The default texture: a soft round dot, white, alpha falling off as 1 - d^2.
+    constexpr int        n = 64;
+    std::vector<uint8_t> px(n * n * 4, 255);
+    for (int y = 0; y < n; y++)
+    {
+        for (int x = 0; x < n; x++)
+        {
+            float dx = (x + 0.5f) / n * 2 - 1, dy = (y + 0.5f) / n * 2 - 1;
+            float a = std::max(0.f, 1 - (dx * dx + dy * dy));
+            px[(y * n + x) * 4 + 3] = static_cast<uint8_t>(a * 255 + 0.5f);
+        }
+    }
+    gl_.GenTextures(1, &dot_);
+    gl_.BindTexture(gl::TEXTURE_2D, dot_);
+    gl_.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8, n, n, 0, gl::RGBA, gl::UNSIGNED_BYTE, px.data());
+    gl_.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR);
+    gl_.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR);
+    gl_.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE);
+    gl_.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE);
+}
+
+Renderer::~Renderer()
+{
+    if (gl_.DeleteProgram)
+    {
+        gl_.DeleteTextures(1, &dot_);
+        gl_.DeleteBuffers(1, &vbo_);
+        gl_.DeleteVertexArrays(1, &vao_);
+        gl_.DeleteProgram(program_);
+    }
+}
+
+void Renderer::draw(const ParticleSystem &system, const Camera &cam, const TextureFor &texture)
+{
+    if (!error_.empty())
+    {
+        return;
+    }
+    // The eye is where the view takes the origin from: -R^T t.
+    const float *v = cam.view;
+    float        ex = -(v[0] * v[12] + v[1] * v[13] + v[2] * v[14]);
+    float        ey = -(v[4] * v[12] + v[5] * v[13] + v[6] * v[14]);
+    float        ez = -(v[8] * v[12] + v[9] * v[13] + v[10] * v[14]);
+    Vec3         eye { ex, ey, ez };
+
+    gl_.UseProgram(program_);
+    gl_.UniformMatrix4fv(u_view_, 1, 0, cam.view);
+    gl_.UniformMatrix4fv(u_proj_, 1, 0, cam.proj);
+    gl_.Uniform1f(u_t_, system.since_update());
+    gl_.Uniform3f(u_eye_, ex, ey, ez);
+    gl_.Uniform1i(u_tex_, 0);
+    gl_.BindVertexArray(vao_);
+    gl_.BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    gl_.ActiveTexture(gl::TEXTURE0);
+    gl_.Enable(gl::DEPTH_TEST);
+    gl_.DepthMask(0);
+    gl_.Disable(gl::CULL_FACE);
+    gl_.Enable(gl::BLEND);
+
+    std::vector<const ParticleSystem *> level { &system };
+    draw_level(level, eye, texture);
+    gl_.DepthMask(1);
+}
+
+// One level of the tree: emitter k of every system here is one definition, so its particles are
+// gathered and drawn in one call. Then the child systems of those emitters, the next level down.
+void Renderer::draw_level(
+    const std::vector<const ParticleSystem *> &systems, Vec3 eye, const TextureFor &texture)
+{
+    size_t emitters = 0;
+    for (const ParticleSystem *s : systems)
+    {
+        emitters = std::max(emitters, s->emitters().size());
+    }
+    for (size_t k = 0; k < emitters; k++)
+    {
+        const EmitterDef                   *d = nullptr;
+        std::vector<const ParticleSystem *> next;
+        gathered_.clear();
+        for (const ParticleSystem *s : systems)
+        {
+            if (k < s->emitters().size())
+            {
+                const Emitter &e = s->emitters()[k];
+                d = d ? d : &e.def();
+                gathered_.insert(gathered_.end(), e.particles().begin(), e.particles().end());
+                for (const ParticleSystem &c : e.children())
+                {
+                    next.push_back(&c);
+                }
+            }
+        }
+        if (!gathered_.empty())
+        {
+            draw_batch(*d, gathered_, eye, texture);
+        }
+        if (!next.empty())
+        {
+            draw_level(next, eye, texture);
+        }
+    }
+}
+
+void Renderer::draw_batch(
+    const EmitterDef &d, std::vector<Particle> &ps, Vec3 eye, const TextureFor &texture)
+{
+    if (d.blend == Blend::Alpha)
+    {
+        auto dist = [&](const Particle &p)
+        {
+            Vec3 r = p.position - eye;
+            return dot(r, r);
+        };
+        std::sort(ps.begin(), ps.end(),
+            [&](const Particle &a, const Particle &b) { return dist(a) > dist(b); });
+        gl_.BlendFunc(gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+    }
+    else
+    {
+        gl_.BlendFunc(gl::ONE, gl::ONE);
+    }
+    unsigned tex = texture ? texture(d) : 0;
+    gl_.BindTexture(gl::TEXTURE_2D, tex ? tex : dot_);
+    gl_.Uniform2f(u_grid_, tex ? d.texture.columns : 1, tex ? d.texture.rows : 1);
+    gl_.Uniform1i(u_facing_, static_cast<int>(d.facing));
+    gl_.BufferData(gl::ARRAY_BUFFER, static_cast<intptr_t>(ps.size() * sizeof(Particle)), ps.data(),
+        gl::STREAM_DRAW);
+    gl_.DrawArraysInstanced(gl::TRIANGLE_STRIP, 0, 4, static_cast<int>(ps.size()));
+}
+
+} // namespace pp
