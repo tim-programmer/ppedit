@@ -29,8 +29,19 @@ add_library(pprender STATIC src/render/renderer.cpp)
 target_include_directories(pprender PUBLIC src/render)
 target_link_libraries(pprender PUBLIC ppruntime)
 
+# stb_image (third_party/stb, nothings/stb at 9600522de53973336fa033a289858a4354cbb04c): the
+# editor's texture loading, kept static inside image_load.c (gpuic links its own copy). Built on
+# its own, without our warnings.
+add_library(image_load STATIC src/editor/image_load.c)
+target_include_directories(image_load SYSTEM PRIVATE third_party/stb)
+target_include_directories(image_load PUBLIC src/editor)
+find_library(MATH_LIB m) # (stb_image's pow and ldexp, where they are not in the C library)
+if(MATH_LIB)
+  target_link_libraries(image_load PRIVATE ${MATH_LIB})
+endif()
+
 add_executable(ppedit src/editor/main.cpp src/editor/panel.cpp src/editor/mesh_import.cpp)
-target_link_libraries(ppedit PRIVATE pprender gpuic::gpuic)
+target_link_libraries(ppedit PRIVATE pprender gpuic::gpuic image_load)
 # Mesh import (DESIGN.md, Shapes) when assimp is installed; without it the editor says so.
 find_package(assimp CONFIG QUIET)
 if(assimp_FOUND)

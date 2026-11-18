@@ -2,6 +2,8 @@
 // drawn by the GL renderer into a gp_custom viewport.
 #include "editor.hpp"
 
+#include "image_load.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -108,10 +110,54 @@ void Editor::init(const gp_gpu *gpu)
     tw = th = 0;
 }
 
+unsigned Editor::texture(const pp::EmitterDef &e)
+{
+    const std::string &path = e.texture.path;
+    if (path.empty())
+    {
+        return 0;
+    }
+    auto found = textures.find(path);
+    if (found != textures.end())
+    {
+        return found->second;
+    }
+    unsigned    name = 0;
+    int         w = 0, h = 0;
+    const char *why = "";
+    // (rows top first, as the renderer's atlas UVs expect; straight alpha, as its shader takes)
+    unsigned char *px = image_load_rgba(path.c_str(), &w, &h, &why);
+    if (px)
+    {
+        gl.GenTextures(1, &name);
+        gl.BindTexture(pp::gl::TEXTURE_2D, name);
+        gl.TexImage2D(
+            pp::gl::TEXTURE_2D, 0, pp::gl::RGBA8, w, h, 0, pp::gl::RGBA, pp::gl::UNSIGNED_BYTE, px);
+        gl.TexParameteri(pp::gl::TEXTURE_2D, pp::gl::TEXTURE_MIN_FILTER, pp::gl::LINEAR);
+        gl.TexParameteri(pp::gl::TEXTURE_2D, pp::gl::TEXTURE_MAG_FILTER, pp::gl::LINEAR);
+        gl.TexParameteri(pp::gl::TEXTURE_2D, pp::gl::TEXTURE_WRAP_S, pp::gl::CLAMP_TO_EDGE);
+        gl.TexParameteri(pp::gl::TEXTURE_2D, pp::gl::TEXTURE_WRAP_T, pp::gl::CLAMP_TO_EDGE);
+        image_free(px);
+        texture_error.clear();
+    }
+    else
+    {
+        texture_error = path + ": " + why;
+        std::fprintf(stderr, "ppedit: error: %s\n", texture_error.c_str());
+    }
+    textures[path] = name;
+    return name;
+}
+
 void Editor::destroy()
 {
     if (renderer)
     {
+        for (auto &[path, name] : textures)
+        {
+            gl.DeleteTextures(1, &name);
+        }
+        textures.clear(); // (a later window has a new context: they load again)
         renderer.reset();
         gl.DeleteFramebuffers(1, &fbo);
         gl.DeleteRenderbuffers(1, &depth);
@@ -146,7 +192,8 @@ uint64_t Editor::draw(const gp_custom_frame *f)
         gl.ClearColor(0.067f, 0.067f, 0.106f, 1);
         gl.Clear(pp::gl::COLOR_BUFFER_BIT | pp::gl::DEPTH_BUFFER_BIT);
         gl.ClearColor(clear[0], clear[1], clear[2], clear[3]);
-        renderer->draw(system, orbit_camera(yaw, pitch, distance, f->width / f->height));
+        renderer->draw(system, orbit_camera(yaw, pitch, distance, f->width / f->height),
+            [this](const pp::EmitterDef &e) { return texture(e); });
         out = tex; // gpuic sets back the rest of the state it uses itself
     }
     if (!logged)
@@ -197,7 +244,10 @@ Element Editor::render(Ctx)
                       .text_size(13)
                       .font_mono()
                       .text_color(SUBTEXT))
-              .child(error.empty() ? nullptr : text(error.c_str()).text_size(13).text_color(RED));
+              .child(error.empty() ? nullptr : text(error.c_str()).text_size(13).text_color(RED))
+              .child(texture_error.empty()
+                      ? nullptr
+                      : text(texture_error.c_str()).text_size(13).text_color(RED));
     auto viewport
         = raw(gp_custom_el(custom, gp_flex_1(), gp_rounded(8)))
               .on_mouse_down(
@@ -260,6 +310,8 @@ int main()
             path.text = "";
             path.placeholder = "mesh file (obj, fbx, gltf...)";
             p.mesh_input = gp_text_input_new(app, &path);
+            path.placeholder = "texture file (png, jpg, tga...)";
+            p.texture_input = gp_text_input_new(app, &path);
             Entity<Panel> panel = app.new_view<Panel>(std::move(p));
             ed->panel = panel.id;
 

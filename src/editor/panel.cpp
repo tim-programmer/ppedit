@@ -215,7 +215,7 @@ static const char *const blends[] = { "additive", "alpha" };
 static const char *const facings[] = { "camera", "flat", "velocity" };
 static const char *const frame_modes[] = { "random", "over life" };
 
-static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index)
+static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity texture_input)
 {
     bool systems = !e->child_system.empty();
     rows.push_back(div()
@@ -295,6 +295,37 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index)
     color(rows, "color max", &e->color_max);
     rows.push_back(choice("space", &e->space, spaces));
     rows.push_back(number("max particles", &e->max_particles, 100, 0, 1e6f));
+    rows.push_back(div()
+            .flex_row()
+            .items_center()
+            .gap(6)
+            .child(label_cell("texture"))
+            .child(text(e->texture.path.empty() ? "(a soft dot)" : e->texture.path.c_str())
+                    .text_size(13)
+                    .font_mono()));
+    rows.push_back(div()
+            .flex_row()
+            .items_center()
+            .gap(6)
+            .child(div().w(250).child(raw(gp_child_view(texture_input))))
+            .child(small_button("Set").on_click(
+                [e](Panel &self, Ctx cx)
+                {
+                    e->texture.path = gp_text_input_text(cx.raw()->app, self.texture_input);
+                    // a path that failed before is tried again (the file may be fixed now)
+                    auto failed = self.ed->textures.find(e->texture.path);
+                    if (failed != self.ed->textures.end() && failed->second == 0)
+                    {
+                        self.ed->textures.erase(failed);
+                    }
+                    self.changed(cx);
+                }))
+            .child(small_button("Clear").on_click(
+                [e](Panel &self, Ctx cx)
+                {
+                    e->texture.path.clear();
+                    self.changed(cx);
+                })));
     rows.push_back(number("texture columns", &e->texture.columns, 1, 1, 64));
     rows.push_back(number("texture rows", &e->texture.rows, 1, 1, 64));
     rows.push_back(choice("frames", &e->texture.frames, frame_modes));
@@ -530,7 +561,7 @@ Element Panel::render(Ctx)
     rows.push_back(std::move(tabs));
     if (!def.emitters.empty())
     {
-        emitter_rows(rows, &def.emitters[selected], selected);
+        emitter_rows(rows, &def.emitters[selected], selected, texture_input);
         rows.push_back(heading("Affectors"));
         affector_rows(rows, &def.emitters[selected]);
     }

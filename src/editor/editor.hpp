@@ -7,6 +7,7 @@
 
 #include <gpuic/gpuic.hpp>
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,6 +34,12 @@ struct Editor
     std::vector<pp::Vec3> mesh; // the imported preview mesh: every mesh slot is filled with it
     void                  refill_meshes();
 
+    // Emitter textures, loaded from their paths (relative to the working directory) on first
+    // draw. A path that failed to load is kept as 0, the soft dot, and named in texture_error.
+    std::map<std::string, unsigned> textures;
+    std::string                     texture_error;
+    unsigned                        texture(const pp::EmitterDef &e);
+
     explicit Editor(const pp::ParticleSystemDef &d)
         : def(d)
         , system(d)
@@ -50,8 +57,9 @@ struct Editor
 struct Panel
 {
     Editor             *ed = nullptr;
-    gp_entity           file_input { }; // the file path's text input
-    gp_entity           mesh_input { }; // the mesh file's
+    gp_entity           file_input { };    // the file path's text input
+    gp_entity           mesh_input { };    // the mesh file's
+    gp_entity           texture_input { }; // a texture's, for the emitter shown
     std::vector<size_t> path; // emitter indexes from the root down to the child system edited
     size_t              selected = 0; // the emitter shown, in the system edited
     float               scrub_x = 0, scrub_start = 0;
