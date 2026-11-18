@@ -30,6 +30,7 @@ struct Editor
     gp_point                      last { };
 
     double      last_time = 0, start = 0;
+    float       fps = 0; // frames a second, smoothed
     bool        logged = false;
     std::string error; // why the viewport cannot draw
 

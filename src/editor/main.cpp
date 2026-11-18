@@ -276,9 +276,9 @@ Element Editor::render(Ctx)
               .child(div().w(12))
               .child(view_button("2D", flat, true))
               .child(view_button("3D", !flat, false))
-              .child(text(
-                  gp_fmt("%s   %zu particles   t %.2f s", names[static_cast<int>(system.state())],
-                      system.particle_count(), system.time()))
+              .child(text(gp_fmt("%s   %zu particles   t %.2f s   %.0f fps",
+                              names[static_cast<int>(system.state())], system.particle_count(),
+                              system.time(), fps))
                       .text_size(13)
                       .font_mono()
                       .text_color(SUBTEXT))
@@ -338,6 +338,10 @@ void Editor::tick(Ctx cx, double time)
 {
     float dt = last_time > 0 ? static_cast<float>(time - last_time) : 0;
     last_time = time;
+    if (dt > 0)
+    { // smoothed over about ten frames, so it can be read
+        fps = fps > 0 ? fps + (1 / dt - fps) * 0.1f : 1 / dt;
+    }
     system.update(dt);
     gp_custom_invalidate(cx.raw()->app, custom);
     cx.notify();
