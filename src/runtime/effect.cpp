@@ -14,7 +14,8 @@ Effect::Effect(const Library &library, const std::string &key, StartFn on_start)
     start(key_, { }, { }, { }, true);
 }
 
-void Effect::start(const std::string &key, Vec3 at, Quat facing, Vec3 velocity, bool root)
+void Effect::start(
+    const std::string &key, Vec3 at, Quat facing, Vec3 velocity, bool root, bool replay)
 {
     const ParticleSystemDef *def = library_->find(key);
     if (!def || running_.size() >= max_systems)
@@ -24,7 +25,21 @@ void Effect::start(const std::string &key, Vec3 at, Quat facing, Vec3 velocity, 
     Running r;
     r.key = key;
     r.name = std::filesystem::path(key).stem().string();
-    r.system = std::make_unique<ParticleSystem>(*def);
+    if (root && starts_ > 0 && !seed_lock_ && !replay)
+    { // (a new start of an unlocked chain: the next seed)
+        ParticleSystemDef d = *def;
+        d.seed += starts_ * 7919u;
+        r.system = std::make_unique<ParticleSystem>(d);
+    }
+    else
+    {
+        r.system = std::make_unique<ParticleSystem>(*def);
+    }
+    if (root)
+    {
+        starts_++;
+    }
+    r.system->set_seed_lock(seed_lock_);
     r.system->teleport(at, facing);
     r.system->velocity = velocity;
     r.fired.assign(def->links.size(), false);
@@ -159,6 +174,48 @@ void Effect::apply(const std::string &key)
                 r.fired.assign(def->links.size(), false);
             }
         }
+    }
+}
+
+void Effect::set_seed_lock(bool on)
+{
+    seed_lock_ = on;
+    for (Running &r : running_)
+    {
+        r.system->set_seed_lock(on);
+    }
+}
+
+void Effect::begin()
+{
+    running_.clear();
+    start(key_, { }, { }, { }, true, true);
+}
+
+void Effect::seek(float t, const std::function<void(float dt)> &before_step)
+{
+    // (paused, or stopped: it shows the moment and waits there, as ParticleSystem::seek does)
+    bool hold = !running_.empty()
+        && (running_.front().system->state() == ParticleSystem::State::Paused
+            || running_.front().system->state() == ParticleSystem::State::Stopped);
+    begin();
+    advance(t, before_step);
+    if (hold)
+    {
+        pause();
+    }
+}
+
+void Effect::advance(float t, const std::function<void(float dt)> &before_step)
+{
+    int n = static_cast<int>(t / FixedStep::dt + 0.5f);
+    for (int i = 0; i < n; i++)
+    {
+        if (before_step)
+        {
+            before_step(FixedStep::dt);
+        }
+        update(FixedStep::dt);
     }
 }
 

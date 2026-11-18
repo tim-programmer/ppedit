@@ -152,6 +152,7 @@ static void hold_flat(Particle &p)
 Emitter::Emitter(const EmitterDef &def, uint32_t seed)
     : def_(def)
     , rng_(seed)
+    , seed_(seed)
     , particles_(def.max_particles, 64)
     , children_(def.max_particles, 8)
 {
@@ -187,8 +188,12 @@ void Emitter::apply(const EmitterDef &def)
     }
 }
 
-void Emitter::reset()
+void Emitter::reset(bool reseed)
 {
+    if (reseed)
+    {
+        rng_ = Rng(seed_);
+    }
     particles_.clear();
     children_.clear();
     time_ = 0;

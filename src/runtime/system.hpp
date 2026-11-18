@@ -85,6 +85,13 @@ public:
     void stop();
     void finish();
 
+    // Jumps to `t` seconds in: starts again (its pre-run too) and runs the fixed updates up to t,
+    // from its own seeds, so a seek to t always shows the same thing. Paused stays paused.
+    void seek(float t);
+    // Locked: starting again (stop, run; a loop is not a start) replays the same particles.
+    // Unlocked (the default): each start goes on from where the random numbers were.
+    void set_seed_lock(bool on) { seed_lock_ = on; }
+
     State                    state() const { return state_; }
     float                    time() const { return time_; } // on the timeline, from 0 to duration
     float                    since_update() const { return clock_.since_update(); }
@@ -107,7 +114,8 @@ private:
     State                state_ = State::Running;
     float                time_ = 0;
     bool                 driven_ = false; // the game sets the transform
-    Vec3                 frame_start_;    // where it was at the last frame, when driven
+    bool                 seed_lock_ = false;
+    Vec3                 frame_start_; // where it was at the last frame, when driven
 };
 
 } // namespace pp

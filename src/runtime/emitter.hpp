@@ -140,8 +140,9 @@ public:
     void apply(const EmitterDef &def);             // new settings; the live particles go on
     // The parent jumped there (a teleport): local particles go with it, nothing spawns between.
     void jumped(const Particle &parent);
-    void reset();        // no particles, time 0, emitting
-    void restart_time(); // time 0 (a loop): bursts and the start delay come round again
+    // reseed: back to its own seed, so it replays exactly (a seek, or a locked seed)
+    void reset(bool reseed = false); // no particles, time 0, emitting
+    void restart_time();             // time 0 (a loop): bursts and the start delay come round again
     // The mesh shape's triangles, 3 corners each, in the parent's frame. Kept until replaced.
     void set_mesh(std::span<const Vec3> corners);
 
@@ -158,6 +159,7 @@ private:
 
     EmitterDef                             def_;
     Rng                                    rng_;
+    uint32_t                               seed_;
     ParticleCollection<Particle>           particles_;
     ParticleCollection<ParticleSystem>     children_;
     std::vector<Particle>                  bases_;     // the children, as particles, for begin()

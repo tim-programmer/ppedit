@@ -53,7 +53,7 @@ void ParticleSystem::restart()
 {
     for (Emitter &e : emitters_)
     {
-        e.reset();
+        e.reset(seed_lock_);
     }
     time_ = 0;
     clock_ = { };
@@ -235,6 +235,30 @@ void ParticleSystem::stop()
     time_ = 0;
     clock_ = { };
     state_ = State::Stopped;
+}
+
+void ParticleSystem::seek(float t)
+{
+    State was = state_;
+    bool  lock = seed_lock_;
+    seed_lock_ = true; // (a seek always replays)
+    state_ = State::Running;
+    restart();
+    seed_lock_ = lock;
+    int n = static_cast<int>(t / FixedStep::dt + 0.5f);
+    for (int i = 0; i < n && state_ != State::Ended; i++)
+    {
+        if (!driven_)
+        {
+            integrate(*this, FixedStep::dt);
+        }
+        fixed_update(*this);
+    }
+    clock_ = { };
+    if (was == State::Paused || was == State::Stopped)
+    {
+        state_ = state_ == State::Ended ? State::Ended : State::Paused;
+    }
 }
 
 void ParticleSystem::finish()

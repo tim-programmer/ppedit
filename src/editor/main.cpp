@@ -112,7 +112,24 @@ void Editor::restart()
                 r.system->velocity = { p.speed, 0, 0 }; // (a linked one flies, without coming back)
             }
         });
+    effect->set_seed_lock(seed_lock);
     start_motion();
+    play_time = 0;
+}
+
+void Editor::seek(float t)
+{
+    bool hold = !effect->running().empty()
+        && (effect->running().front().system->state() == pp::ParticleSystem::State::Paused
+            || effect->running().front().system->state() == pp::ParticleSystem::State::Stopped);
+    effect->begin();
+    start_motion();
+    effect->advance(t, [this](float dt) { move(dt); });
+    if (hold)
+    {
+        effect->pause();
+    }
+    play_time = t;
 }
 
 pp::ParticleSystem *Editor::root()
@@ -389,6 +406,7 @@ Element Editor::render(Ctx)
                     if (fn == &pp::Effect::stop)
                     {
                         self.start_motion(); // (the first effect, made again)
+                        self.play_time = 0;
                     }
                     cx.notify(); // the status line, even while paused
                 })
@@ -458,34 +476,84 @@ Element Editor::render(Ctx)
                     })
                 .child(text(gp_fmt("%s!", events[i].c_str())).text_size(13)));
     }
+    // the opened effect's time: click or drag to seek (step 17)
+    constexpr float SLIDER_W = 180;
+    float           length = std::max(def.duration, pp::FixedStep::dt);
+    float           at
+        = def.loop ? std::fmod(play_time, length) / length : std::fmin(play_time / length, 1.f);
+    auto seek_to = [](Editor &self, Ctx cx, const gp_mouse_event &ev)
+    {
+        float t = std::clamp(ev.local.x / SLIDER_W, 0.f, 1.f)
+            * std::max(self.def.duration, pp::FixedStep::dt);
+        self.seek(t);
+        cx.notify();
+    };
+    auto time_slider = div()
+                           .w(SLIDER_W)
+                           .h(10)
+                           .rounded(5)
+                           .bg(SURFACE)
+                           .cursor_pointer()
+                           .on_mouse_down(seek_to)
+                           .on_drag(seek_to)
+                           .child(div().w(SLIDER_W * at).h(10).rounded(5).bg(ACCENT));
+    // two rows: playing it and how it is seen; then where in it, its events, and how it is doing
+    auto top = div()
+                   .flex_row()
+                   .items_center()
+                   .gap(8)
+                   .child(control("Run", &pp::Effect::run))
+                   .child(control("Pause", &pp::Effect::pause))
+                   .child(control("Step", &pp::Effect::step))
+                   .child(control("Stop", &pp::Effect::stop))
+                   .child(control("Finish", &pp::Effect::finish))
+                   .child(div().w(12))
+                   .child(view_button("2D", flat, true))
+                   .child(view_button("3D", !flat, false))
+                   .child(div().w(12))
+                   .child(motion_button("Still", Preview::Motion::Still))
+                   .child(motion_button("Circle", Preview::Motion::Circle))
+                   .child(motion_button("Fly", Preview::Motion::Fly));
     auto toolbar
         = div()
-              .flex_row()
-              .items_center()
-              .gap(8)
-              .child(control("Run", &pp::Effect::run))
-              .child(control("Pause", &pp::Effect::pause))
-              .child(control("Step", &pp::Effect::step))
-              .child(control("Stop", &pp::Effect::stop))
-              .child(control("Finish", &pp::Effect::finish))
-              .children(event_buttons)
-              .child(div().w(12))
-              .child(view_button("2D", flat, true))
-              .child(view_button("3D", !flat, false))
-              .child(div().w(12))
-              .child(motion_button("Still", Preview::Motion::Still))
-              .child(motion_button("Circle", Preview::Motion::Circle))
-              .child(motion_button("Fly", Preview::Motion::Fly))
-              .child(text(gp_fmt("%s   %zu particles   t %.2f s   %.0f fps",
-                              lead ? names[static_cast<int>(lead->state())] : "ended",
-                              effect->particle_count(), lead ? lead->time() : 0.f, fps))
-                      .text_size(13)
-                      .font_mono()
-                      .text_color(SUBTEXT))
-              .child(error.empty() ? nullptr : text(error.c_str()).text_size(13).text_color(RED))
-              .child(texture_error.empty()
-                      ? nullptr
-                      : text(texture_error.c_str()).text_size(13).text_color(RED));
+              .flex_col()
+              .gap(6)
+              .child(std::move(top))
+              .child(div()
+                      .flex_row()
+                      .items_center()
+                      .gap(8)
+                      .child(time_slider)
+                      .child(div()
+                              .px(10)
+                              .py(5)
+                              .rounded(6)
+                              .bg(seed_lock ? ACCENT : SURFACE)
+                              .hover_bg(seed_lock ? ACCENT : HOVER)
+                              .cursor_pointer()
+                              .on_click(
+                                  [](Editor &self, Ctx cx)
+                                  {
+                                      self.seed_lock = !self.seed_lock;
+                                      self.effect->set_seed_lock(self.seed_lock);
+                                      cx.notify();
+                                  })
+                              .child(text("seed lock")
+                                      .text_size(13)
+                                      .when(
+                                          seed_lock, [](Element t) { return t.text_color(BASE); })))
+                      .child(text(gp_fmt("%s   %zu particles   t %.2f s   %.0f fps",
+                                      lead ? names[static_cast<int>(lead->state())] : "ended",
+                                      effect->particle_count(), lead ? lead->time() : 0.f, fps))
+                              .text_size(13)
+                              .font_mono()
+                              .text_color(SUBTEXT))
+                      .child(error.empty() ? nullptr
+                                           : text(error.c_str()).text_size(13).text_color(RED))
+                      .child(texture_error.empty()
+                              ? nullptr
+                              : text(texture_error.c_str()).text_size(13).text_color(RED))
+                      .children(event_buttons));
     auto viewport = gpuic::custom(custom)
                         .flex_1()
                         .rounded(8)
@@ -515,6 +583,12 @@ void Editor::tick(Ctx cx, double time)
         fps = fps > 0 ? fps + (1 / dt - fps) * 0.1f : 1 / dt;
     }
     move(dt);
+    if (!effect->running().empty()
+        && (effect->running().front().system->state() == pp::ParticleSystem::State::Running
+            || effect->running().front().system->state() == pp::ParticleSystem::State::Finishing))
+    {
+        play_time += dt;
+    }
     effect->update(dt);
     gp_custom_invalidate(cx.raw()->app, custom);
     cx.notify();

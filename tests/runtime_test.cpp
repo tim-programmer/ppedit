@@ -1350,10 +1350,13 @@ static void test_examples(const std::string &dir)
 
 // Writes a small effect file: one emitter of long-lived particles, its duration and links.
 static void write_effect(const std::filesystem::path &file, float duration, bool loop,
-    const std::vector<pp::Link> &links)
+    const std::vector<pp::Link> &links, float prerun = 0)
 {
     pp::ParticleSystemDef def = one_emitter(20, 100, duration);
     def.loop = loop;
+    def.prerun = prerun;
+    def.emitters[0].spread = 90; // (so a different seed shows: positions differ)
+    def.emitters[0].speed = { 20, 60 };
     def.emitters[0].life = { 0.2f, 0.2f };
     def.links = links;
     std::string error;
@@ -1468,8 +1471,115 @@ static void test_chains(const std::string &dir)
     CHECK(broken.find(pp::Library::key((root / "nowhere.json").string())));
 }
 
+// The live particles' positions, every emitter's, in order: to compare two runs.
+static std::vector<pp::Vec3> positions(const pp::ParticleSystem &s)
+{
+    std::vector<pp::Vec3> out;
+    for (const pp::Emitter &e : s.emitters())
+    {
+        for (const pp::Particle &p : e.particles())
+        {
+            out.push_back(p.position);
+        }
+    }
+    return out;
+}
+
+static bool same(const std::vector<pp::Vec3> &a, const std::vector<pp::Vec3> &b)
+{
+    if (a.size() != b.size() || a.empty())
+    {
+        return false;
+    }
+    for (size_t i = 0; i < a.size(); i++)
+    {
+        if (!near(a[i], b[i]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void test_seek_and_seed(const std::string &dir)
+{
+    pp::ParticleSystemDef def = one_emitter(200, 2, 10);
+    def.emitters[0].spread = 60;
+    def.emitters[0].shape = pp::Shape::Sphere;
+    def.emitters[0].radius = 20;
+    def.prerun = 0.5f;
+
+    // seek(t) shows what running to t shows, from wherever it was
+    pp::ParticleSystem fresh(def);
+    run(fresh, 1);
+    pp::ParticleSystem later(def);
+    run(later, 3);
+    later.seek(1);
+    CHECK(same(positions(later), positions(fresh)));
+    CHECK(std::fabs(later.time() - fresh.time()) < 1e-3f);
+
+    // paused stays paused, at the new time
+    later.pause();
+    later.seek(2);
+    CHECK(later.state() == pp::ParticleSystem::State::Paused
+        && std::fabs(later.time() - 2.5f) < 1e-3f);
+
+    // a locked seed replays the same particles after stop, run; an unlocked one does not
+    for (bool lock : { true, false })
+    {
+        pp::ParticleSystem s(def);
+        s.set_seed_lock(lock);
+        run(s, 1);
+        std::vector<pp::Vec3> first = positions(s);
+        s.stop();
+        s.run();
+        run(s, 1);
+        CHECK(same(positions(s), first) == lock);
+    }
+
+    // a chain: seek fires its time links on the way, and matches running to the same time
+    namespace fs = std::filesystem;
+    fs::path root = fs::absolute(fs::path(dir) / "seek").lexically_normal();
+    fs::create_directories(root);
+    pp::Link at = link_to(pp::Link::When::Time, (root / "c.json").string());
+    at.time = 0.3f;
+    write_effect(root / "a.json", 5, false, { at }, 0.5f);
+    write_effect(root / "c.json", 5, false, { });
+    pp::Library lib;
+    std::string error;
+    CHECK(lib.load((root / "a.json").string(), error));
+    std::string key = pp::Library::key((root / "a.json").string());
+    pp::Effect  ran(lib, key), sought(lib, key);
+    ran.advance(1);
+    sought.advance(2.5f);
+    sought.seek(1);
+    CHECK(sought.find("c") != nullptr && sought.running().size() == ran.running().size());
+    CHECK(same(positions(*sought.find("c")), positions(*ran.find("c"))));
+    CHECK(same(positions(*sought.find("a")), positions(*ran.find("a")))); // (pre-run and all)
+
+    // a locked chain replays after stop, run; an unlocked one starts with a new seed
+    for (bool lock : { true, false })
+    {
+        pp::Effect fx(lib, key);
+        fx.set_seed_lock(lock);
+        fx.advance(1);
+        std::vector<pp::Vec3> first = positions(*fx.find("a"));
+        fx.stop();
+        fx.run();
+        fx.advance(1);
+        CHECK(same(positions(*fx.find("a")), first) == lock);
+    }
+
+    // a stopped chain, sought, waits paused at the moment
+    pp::Effect stopped(lib, key);
+    stopped.stop();
+    stopped.seek(1);
+    CHECK(stopped.find("a") && stopped.find("a")->state() == pp::ParticleSystem::State::Paused);
+}
+
 int main(int argc, char **argv)
 {
+    test_seek_and_seed(argc > 1 ? argv[1] : ".");
     test_chains(argc > 1 ? argv[1] : ".");
     if (argc > 2)
     {

@@ -41,10 +41,15 @@ struct Editor
     bool                          flat = false; // 2D: orthographic, looking down -Z
     float                         pan_x = 0, pan_y = 0, zoom = 1; // 2D: units, px a unit
 
-    Preview  preview;         // how the editor moves the effect, as a game would
-    double   motion_time = 0; // seconds into the motion
-    void     start_motion();  // from the motion's start: after a load, a rebuild or a new choice
-    void     move(float dt);  // one frame of it, before the chain updates
+    Preview preview;          // how the editor moves the effect, as a game would
+    double  motion_time = 0;  // seconds into the motion
+    void    start_motion();   // from the motion's start: after a load, a rebuild or a new choice
+    void    move(float dt);   // one frame of it, before the chain updates
+    bool    seed_lock = true; // starting again replays the same particles (step 17)
+    float   play_time = 0;    // seconds the opened effect has played since it began (the slider)
+    // Jumps to `t` seconds after the opened effect began (after its pre-run): the chain from its
+    // start, the preview motion replayed with it. Paused (or stopped) waits there.
+    void     seek(float t);
     gp_point last { };
 
     double      last_time = 0, start = 0;

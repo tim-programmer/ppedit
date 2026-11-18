@@ -1,6 +1,6 @@
 # ppedit design
 
-Status: built: steps 1 to 16 of the implementation plan; 17 to 25 planned. Known limits are listed at the end.
+Status: built: steps 1 to 17 of the implementation plan; 18 to 25 planned. Known limits are listed at the end.
 
 ## Goals
 
@@ -408,8 +408,12 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
     through simulated mouse input (step 10's way), the editor having no test suite: dragging a
     stop changes the definition, undo (step 14) takes it back.
 17. **Seek and seed lock.** A system and a chain can jump to a time (`seek(t)`: start again and run
-    fixed updates to it, as pre-run does) and replay exactly (the seed kept, not advanced). The
-    editor gets a time slider and a seed lock. Tests, on step 3's systems and step 13's chains:
+    fixed updates to it, as pre-run does) and replay exactly (the seed kept, not advanced). A seek
+    always replays from the seeds; the lock decides what stop and run do (off by default in the
+    runtime, so a game's effects still vary; on in the editor). A chain's seek fires its time and
+    end links on the way, not events (no one triggers them). The editor gets a time slider (the
+    seconds since the opened effect began, after its pre-run; the preview motion replayed with
+    it) and a seed lock toggle. Seeking a stopped effect leaves it paused at that moment. Tests, on step 3's systems and step 13's chains:
     seek(t) gives the same particles as running to t; two runs with a locked seed match.
 18. **Sub-emitters on death.** An emitter can start a child system (or a burst of particles from
     another emitter definition) where each of its particles dies: a firework's star bursting into
