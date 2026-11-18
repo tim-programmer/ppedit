@@ -8,6 +8,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -940,7 +943,16 @@ static void test_json(const std::string &dir)
     // files
     std::string path = dir + "/runtime_test.json";
     CHECK(pp::save(everything(), path, error));
-    CHECK(pp::load(path, back, error) && pp::to_json(back) == text);
+    CHECK(pp::load(path, back, error));
+    // (the texture path comes back as one that opens the same file, perhaps spelled otherwise)
+    auto same_file = [](const std::string &a, const std::string &b)
+    {
+        return std::filesystem::absolute(a).lexically_normal()
+            == std::filesystem::absolute(b).lexically_normal();
+    };
+    CHECK(same_file(back.emitters[0].texture.path, everything().emitters[0].texture.path));
+    back.emitters[0].texture.path = everything().emitters[0].texture.path;
+    CHECK(pp::to_json(back) == text);
     CHECK(!pp::load(dir + "/missing.json", back, error)
         && error.find("missing.json") != std::string::npos);
 }
@@ -975,8 +987,60 @@ static void test_frames()
     CHECK(big.particles()[0].frame > 60000);
 }
 
+static void test_texture_paths(const std::string &dir)
+{
+    namespace fs = std::filesystem;
+    fs::path root = fs::absolute(fs::path(dir) / "texture_paths").lexically_normal();
+    fs::remove_all(root);
+    fs::create_directories(root / "fx");
+    fs::create_directories(root / "moved");
+    std::string fire = (root / "textures" / "fire.png").generic_string();
+    std::string spark = (root / "fx" / "spark.png").generic_string();
+
+    pp::ParticleSystemDef def = one_emitter(10, 1, 1);
+    def.emitters[0].texture.path = fire;
+    pp::ParticleSystemDef child = one_emitter(10, 1, 1);
+    child.emitters[0].texture.path = spark;
+    def.emitters[0].child_system = { child };
+
+    // saved relative to the file's folder, the child's emitter too
+    std::string file = (root / "fx" / "effect.json").string(), error;
+    CHECK(pp::save(def, file, error));
+    std::ifstream     in(file);
+    std::stringstream text;
+    text << in.rdbuf();
+    CHECK(text.str().find(R"("path": "../textures/fire.png")") != std::string::npos);
+    CHECK(text.str().find(R"("path": "spark.png")") != std::string::npos);
+
+    // loaded back to paths that open as they are
+    pp::ParticleSystemDef back;
+    CHECK(pp::load(file, back, error));
+    CHECK(back.emitters[0].texture.path == fire);
+    CHECK(back.emitters[0].child_system[0].emitters[0].texture.path == spark);
+
+    // a file moved elsewhere finds its textures beside it; an absolute path stays
+    std::ofstream((root / "moved" / "x.json").string())
+        << R"({"emitters": [{"texture": {"path": "a/b.png"}}, {"texture": {"path": "/abs/t.png"}}]})";
+    CHECK(pp::load((root / "moved" / "x.json").string(), back, error));
+    CHECK(back.emitters[0].texture.path == (root / "moved" / "a" / "b.png").generic_string());
+    CHECK(back.emitters[1].texture.path == "/abs/t.png");
+
+    // a bare file name saves in the working directory, its paths relative to it
+    def.emitters[0].child_system.clear();
+    def.emitters[0].texture.path = "bare_texture.png";
+    CHECK(pp::save(def, "bare_effect.json", error));
+    CHECK(pp::load("bare_effect.json", back, error));
+    CHECK(back.emitters[0].texture.path == "bare_texture.png");
+    fs::remove("bare_effect.json");
+
+    // text without a file: paths as they are
+    CHECK(pp::from_json(R"({"emitters": [{"texture": {"path": "a/b.png"}}]})", back, error));
+    CHECK(back.emitters[0].texture.path == "a/b.png");
+}
+
 int main(int argc, char **argv)
 {
+    test_texture_paths(argc > 1 ? argv[1] : ".");
     test_json(argc > 1 ? argv[1] : ".");
     test_frames();
     test_review_fixes();

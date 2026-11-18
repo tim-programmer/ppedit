@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <sstream>
@@ -435,10 +436,47 @@ bool from_json(const std::string &text, ParticleSystemDef &out, std::string &err
     }
 }
 
+// `f` on every emitter's texture path, the child systems' too.
+template <class F> static void each_texture(ParticleSystemDef &def, F &&f)
+{
+    for (EmitterDef &e : def.emitters)
+    {
+        if (!e.texture.path.empty())
+        {
+            f(e.texture.path);
+        }
+        for (ParticleSystemDef &child : e.child_system)
+        {
+            each_texture(child, f);
+        }
+    }
+}
+
 bool save(const ParticleSystemDef &def, const std::string &path, std::string &error)
 {
+    namespace fs = std::filesystem;
+    ParticleSystemDef out = def;
+    try
+    {
+        // (absolute first: a bare name like "effect.json" has an empty folder)
+        fs::path folder = fs::absolute(path).lexically_normal().parent_path();
+        each_texture(out,
+            [&](std::string &p)
+            {
+                fs::path to = fs::absolute(p).lexically_normal().lexically_relative(folder);
+                if (!to.empty()) // (empty: no way there from the folder, as on another drive)
+                {
+                    p = to.generic_string();
+                }
+            });
+    }
+    catch (const fs::filesystem_error &e)
+    {
+        error = e.what();
+        return false;
+    }
     std::ofstream f(path, std::ios::binary);
-    f << to_json(def);
+    f << to_json(out);
     f.close();
     if (!f)
     {
@@ -463,6 +501,15 @@ bool load(const std::string &path, ParticleSystemDef &def, std::string &error)
         error = path + ": " + error;
         return false;
     }
+    std::filesystem::path folder = std::filesystem::path(path).parent_path();
+    each_texture(def,
+        [&](std::string &p)
+        {
+            if (std::filesystem::path(p).is_relative())
+            {
+                p = (folder / p).lexically_normal().generic_string();
+            }
+        });
     return true;
 }
 

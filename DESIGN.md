@@ -1,6 +1,6 @@
 # ppedit design
 
-Status: built: steps 1 to 8 of the implementation plan. Known limits are listed at the end.
+Status: built: steps 1 to 9 of the implementation plan. Known limits are listed at the end.
 
 ## Goals
 
@@ -26,6 +26,12 @@ classes below are the instances.
 
 Definitions are saved as JSON, nested as the model is: a system holds its emitters, an emitter its
 affectors and, for child systems, the child `ParticleSystemDef`.
+
+Texture paths in a file are relative to the file's own folder, so an effect and its textures move
+together. In memory a path is one that opens as it is (relative to the working directory, or
+absolute): `load` resolves a file's paths against its folder, `save` writes them relative to the
+folder it saves into. An absolute path in a file stays absolute. (`to_json` and `from_json`, with
+no file, leave paths as they are.)
 
 ## Game API
 
@@ -286,6 +292,10 @@ next starts. The C prototype stays runnable until step 6 replaces it, then it is
    child systems, saved, and a switch in the panel. Tests: z stays 0 under turbulence; the fan's
    angles and speeds; circle and sphere in the XY plane; a flat root's children are flat.
 
+9. **Texture paths relative to the file** (see Definitions and instances): in `save` and `load`,
+   child systems' emitters included. Tests: a saved file holds paths relative to its folder; loading
+   gives back paths that open; a moved file finds its textures beside it; an absolute path stays.
+
 Not planned: Vulkan, other camera axes, batched `apply`, ribbon trails. Each waits for a need.
 
 ## Known limits
@@ -293,5 +303,4 @@ Not planned: Vulkan, other camera axes, batched `apply`, ribbon trails. Each wai
 - A mesh shape inside a child system has no mesh (only the root's emitters have slots).
 - A child system made during an update starts its own updates at the next one (50 ms late).
 - A seed change takes effect only when the system starts again (stop, run).
-- Texture paths are relative to the working directory, not the effect's file.
 - Built with CMake older than 3.24, gpuic cannot download libpng, so text has no color emoji.
