@@ -39,10 +39,12 @@ void ParticleSystem::apply(const ParticleSystemDef &def)
         if (i < emitters_.size())
         {
             emitters_[i].apply(def_.emitters[i]);
+            emitters_[i].set_flat(def_.flat);
         }
         else
         {
             emitters_.emplace_back(def_.emitters[i], def_.seed + static_cast<uint32_t>(i) * 7919u);
+            emitters_.back().set_flat(def_.flat);
         }
     }
 }

@@ -714,6 +714,85 @@ static void test_mesh()
     CHECK(n == 1000 && big > 850 && big < 950); // 90% by area
 }
 
+static void test_flat()
+{
+    // z stays 0, whatever pushes it: a 3D shape, a cone's worth of spread, turbulence
+    pp::ParticleSystemDef def = one_emitter(400, 100, 10);
+    def.flat = true;
+    pp::EmitterDef &e = def.emitters[0];
+    e.shape = pp::Shape::Sphere;
+    e.radius = 5;
+    e.spread = 30;
+    e.speed = { 2, 2 };
+    e.affectors = { pp::Turbulence { 50, 0.1f } };
+    pp::ParticleSystem s(def);
+    run(s, 1);
+    float lo = 0, hi = 0;
+    for (const pp::Particle &p : s.emitters()[0].particles())
+    {
+        CHECK(p.position.z == 0 && p.velocity.z == 0);
+        CHECK(p.angular_velocity.x == 0 && p.angular_velocity.y == 0);
+    }
+
+    // the spread is a fan in the plane: full speed, within 30 degrees of +Y
+    e.affectors.clear();
+    e.rate = 4000; // 200 in one update
+    pp::ParticleSystem fan(def);
+    run(fan, pp::FixedStep::dt);
+    for (const pp::Particle &p : fan.emitters()[0].particles())
+    {
+        float angle = std::atan2(p.velocity.x, p.velocity.y) * 180 / PI;
+        CHECK(near(pp::length(p.velocity), 2) && std::fabs(angle) <= 30 + 1e-3f);
+        lo = std::fmin(lo, angle);
+        hi = std::fmax(hi, angle);
+        // and the sphere is a disc in the XY plane
+        pp::Vec3 o = origin_of(p);
+        CHECK(pp::length(o) <= 5 + 1e-4f);
+    }
+    CHECK(lo < -25 && hi > 25);
+
+    // a flat system tipped out of the plane keeps only its turn about Z: still a full-speed fan
+    pp::ParticleSystem tipped(def);
+    tipped.set_transform({ }, pp::from_axis_angle({ 1, 0, 0 }, PI / 2));
+    tipped.update(pp::FixedStep::dt);
+    for (const pp::Particle &p : tipped.emitters()[0].particles())
+    {
+        CHECK(near(pp::length(p.velocity), 2) && p.velocity.z == 0);
+    }
+
+    // a mesh face turned to the camera, along its normal: leaves along the direction instead
+    pp::ParticleSystemDef faced = one_emitter(100, 100, 10);
+    faced.flat = true;
+    faced.emitters[0].shape = pp::Shape::Mesh;
+    faced.emitters[0].along_normal = true;
+    faced.emitters[0].speed = { 1, 1 };
+    pp::ParticleSystem    camera_facing(faced);
+    std::vector<pp::Vec3> xy_triangle = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+    camera_facing.set_mesh("mesh", xy_triangle);
+    run(camera_facing, 0.1f);
+    for (const pp::Particle &p : camera_facing.emitters()[0].particles())
+    {
+        CHECK(near(p.velocity, { 0, 1, 0 }));
+    }
+
+    // a flat system's children are flat too
+    pp::ParticleSystemDef rockets = fireworks(3, 10, 100);
+    rockets.flat = true;
+    rockets.emitters[0].spread = 45;
+    rockets.emitters[0].child_system[0].emitters[0].spread = 90;
+    pp::ParticleSystem tree(rockets);
+    run(tree, 0.5f);
+    CHECK(tree.emitters()[0].children().size() == 3);
+    for (const pp::ParticleSystem &r : tree.emitters()[0].children())
+    {
+        CHECK(r.position.z == 0 && r.def().flat);
+        for (const pp::Particle &p : r.emitters()[0].particles())
+        {
+            CHECK(p.position.z == 0);
+        }
+    }
+}
+
 static void test_system_controls()
 {
     using State = pp::ParticleSystem::State;
@@ -798,6 +877,7 @@ static pp::ParticleSystemDef everything()
     e.blend = pp::Blend::Alpha;
     e.facing = pp::Facing::Velocity;
     s.max_systems = 77;
+    s.flat = true;
     pp::EmitterDef spark;
     spark.child_system = { pp::ParticleSystemDef { } };
     spark.child_system[0].duration = 0.5f;
@@ -904,6 +984,7 @@ int main(int argc, char **argv)
     test_affectors();
     test_system_time();
     test_system_controls();
+    test_flat();
     test_flocking();
     test_child_systems();
     test_apply_clamps_frames();

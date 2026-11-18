@@ -510,6 +510,7 @@ Element Panel::render(Ctx)
         rows.push_back(number("prerun", &def.prerun, 0.25f, 0, 60));
         rows.push_back(number("seed", &def.seed, 1, 1, 1e6f));
         rows.push_back(number("max systems", &def.max_systems, 10, 0, 1e5f));
+        rows.push_back(toggle("2D (z = 0)", &def.flat));
     }
 
     rows.push_back(heading("Emitters"));

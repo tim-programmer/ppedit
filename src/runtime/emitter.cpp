@@ -24,6 +24,15 @@ static Vec3 in_cone(Rng &rng, Vec3 axis, float spread_deg)
     return axis * c + u * (s * std::cos(phi)) + v * (s * std::sin(phi));
 }
 
+// Flat: a direction within `spread_deg` of `axis`, both in the XY plane: a fan, not a cone.
+static Vec3 in_fan(Rng &rng, Vec3 axis, float spread_deg)
+{
+    float len = std::sqrt(axis.x * axis.x + axis.y * axis.y);
+    float a = (len > 0 ? std::atan2(axis.y, axis.x) : PI / 2)
+        + (rng.next() * 2 - 1) * spread_deg * PI / 180.f;
+    return { std::cos(a), std::sin(a), 0 };
+}
+
 // A point in (or on) the shape, and the shape's normal there: zero where it has none.
 struct Spot
 {
@@ -36,9 +45,26 @@ static Vec3 unit_or_zero(Vec3 v)
     return len > 0 ? v * (1 / len) : Vec3 { };
 }
 
-static Spot in_shape(
-    Rng &rng, const EmitterDef &d, std::span<const Vec3> mesh, std::span<const float> mesh_area)
+static Spot in_shape(Rng &rng, const EmitterDef &d, std::span<const Vec3> mesh,
+    std::span<const float> mesh_area, bool flat)
 {
+    if (flat && (d.shape == Shape::Circle || d.shape == Shape::Sphere))
+    { // a disc or ring in the XY plane
+        float a = rng.next() * 2 * PI, r = d.radius * (d.surface ? 1 : std::sqrt(rng.next()));
+        Vec3  out { std::cos(a), std::sin(a), 0 };
+        return { out * r, r > 0 ? out : Vec3 { } };
+    }
+    if (flat && d.shape == Shape::Box && d.surface)
+    { // a rectangle's edges, picked with odds by length
+        Vec3  h = d.extent * 0.5f;
+        float sign = rng.next() < 0.5f ? -1.f : 1.f, x = (rng.next() * 2 - 1) * h.x;
+        float y = (rng.next() * 2 - 1) * h.y;
+        if (rng.next() * (h.x + h.y) < h.y)
+        {
+            return { { sign * h.x, y, 0 }, { sign, 0, 0 } };
+        }
+        return { { x, sign * h.y, 0 }, { 0, sign, 0 } };
+    }
     switch (d.shape)
     {
     case Shape::Mesh:
@@ -106,6 +132,21 @@ static Spot in_shape(
         break;
     }
     return { };
+}
+
+// The part of `q` that turns about Z: where it takes +X, flattened onto the XY plane.
+static Quat z_turn(Quat q)
+{
+    Vec3 x = rotate(q, { 1, 0, 0 });
+    return x.x == 0 && x.y == 0 ? Quat { } : from_axis_angle({ 0, 0, 1 }, std::atan2(x.y, x.x));
+}
+
+// 2D: on the XY plane, turning only about Z.
+static void hold_flat(Particle &p)
+{
+    p.position.z = 0;
+    p.velocity.z = 0;
+    p.angular_velocity.x = p.angular_velocity.y = 0;
 }
 
 Emitter::Emitter(const EmitterDef &def, uint32_t seed)
@@ -181,17 +222,25 @@ void Emitter::spawn(const Particle &parent, Vec3 origin, float age, size_t *syst
         return;
     }
     Particle p;
-    Spot     spot = in_shape(rng_, def_, mesh_, mesh_area_);
-    Vec3     axis = def_.along_normal && length(spot.normal) > 0 ? spot.normal : def_.direction;
-    Vec3     dir = rotate(parent.orientation, in_cone(rng_, axis, def_.spread));
+    Spot     spot = in_shape(rng_, def_, mesh_, mesh_area_, flat_);
+    // Flat: only the parent's turn about Z counts, and normals lie in the plane (a mesh face
+    // turned to the camera has none: it leaves along the direction).
+    Quat turn = flat_ ? z_turn(parent.orientation) : parent.orientation;
+    if (flat_)
+    {
+        spot.normal = unit_or_zero({ spot.normal.x, spot.normal.y, 0 });
+    }
+    Vec3 axis = def_.along_normal && length(spot.normal) > 0 ? spot.normal : def_.direction;
+    Vec3 dir
+        = rotate(turn, flat_ ? in_fan(rng_, axis, def_.spread) : in_cone(rng_, axis, def_.spread));
     // A local particle moves with the parent anyway, so it takes only its own velocity.
     p.velocity = dir * rng_.in(def_.speed);
     if (def_.space == Space::World)
     {
         p.velocity += parent.velocity;
     }
-    p.position = origin + rotate(parent.orientation, spot.at) + p.velocity * age;
-    p.orientation = parent.orientation;
+    p.position = origin + rotate(turn, spot.at) + p.velocity * age;
+    p.orientation = turn;
     p.color = lerp(def_.color_min, def_.color_max, rng_.next());
     p.size = rng_.in(def_.size);
     p.age = age;
@@ -199,7 +248,20 @@ void Emitter::spawn(const Particle &parent, Vec3 origin, float age, size_t *syst
     if (systems)
     {
         uint32_t seed = static_cast<uint32_t>(rng_.next() * 16777216.f) + 1;
-        children_.spawn(def_.child_system[0], p, seed);
+        if (flat_)
+        {
+            hold_flat(p);
+        }
+        if (flat_ && !def_.child_system[0].flat)
+        { // (a flat system's children are flat too)
+            ParticleSystemDef d = def_.child_system[0];
+            d.flat = true;
+            children_.spawn(d, p, seed);
+        }
+        else
+        {
+            children_.spawn(def_.child_system[0], p, seed);
+        }
         if (systems_left)
         {
             --*systems_left;
@@ -210,6 +272,10 @@ void Emitter::spawn(const Particle &parent, Vec3 origin, float age, size_t *syst
     {
         p.frame
             = static_cast<uint16_t>(std::min(frames_ - 1, static_cast<int>(rng_.next() * frames_)));
+    }
+    if (flat_)
+    {
+        hold_flat(p);
     }
     *particles_.spawn() = p;
 }
@@ -245,6 +311,10 @@ void Emitter::live(
             a->apply(p, dt);
         }
         integrate(p, dt);
+        if (flat_)
+        {
+            hold_flat(p);
+        }
         bool dead = p.age >= p.lifetime;
         if constexpr (std::is_same_v<T, ParticleSystem>)
         {

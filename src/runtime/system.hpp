@@ -21,6 +21,7 @@ struct ParticleSystemDef
     float                   prerun = 0; // seconds run before it is first shown (a root only)
     uint32_t                seed = 1;
     size_t max_systems = 1000; // live child systems under it, all told (a root only)
+    bool   flat = false;       // a 2D effect: every particle keeps z = 0, children too
 };
 
 class ParticleSystem : public Particle

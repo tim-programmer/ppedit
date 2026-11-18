@@ -1,6 +1,6 @@
 # ppedit design
 
-Status: agreed, no open questions. Not built yet; see the implementation plan at the end.
+Status: built: steps 1 to 8 of the implementation plan. Known limits are listed at the end.
 
 ## Goals
 
@@ -185,6 +185,15 @@ order.
 2D is 3D with z = 0 under an orthographic camera looking down -Z. Looking along another axis later
 is mostly UI work.
 
+A system marked **flat** (a 2D effect) keeps every particle at z = 0, its children too:
+
+- circle and sphere spawn in the XY plane (a disc, or a ring on the surface); box and line are
+  already in it; a mesh is flattened
+- only the system's turn about Z counts; shape normals are flattened into the plane (a mesh face
+  turned to the camera has none, so it leaves along the direction)
+- the spread is a fan in the plane around the direction, not a cone, so no speed is lost to z
+- each update holds position z, velocity z and spin about x and y at 0, whatever the affectors do
+
 ## Rendering
 
 The render layer draws instanced quads into whatever framebuffer the caller has bound, with the
@@ -273,4 +282,15 @@ next starts. The C prototype stays runnable until step 6 replaces it, then it is
    4. flocking, with its grid and interaction cap
    5. mesh shapes: slots in the runtime, assimp import in the editor
 
+8. **2D effects.** The flat flag (see Cameras): spawning in the plane, z held at 0, inherited by
+   child systems, saved, and a switch in the panel. Tests: z stays 0 under turbulence; the fan's
+   angles and speeds; circle and sphere in the XY plane; a flat root's children are flat.
+
 Not planned: Vulkan, other camera axes, batched `apply`, ribbon trails. Each waits for a need.
+
+## Known limits
+
+- A mesh shape inside a child system has no mesh (only the root's emitters have slots).
+- A child system made during an update starts its own updates at the next one (50 ms late).
+- A seed change takes effect only when the system starts again (stop, run).
+- Texture paths are relative to the working directory, not the effect's file.

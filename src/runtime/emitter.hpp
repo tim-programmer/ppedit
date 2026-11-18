@@ -133,6 +133,7 @@ public:
     void update(const Particle &parent, float dt, size_t *systems_left = nullptr);
 
     void set_emitting(bool on) { emitting_ = on; } // off: no new spawns, live particles go on
+    void set_flat(bool on) { flat_ = on; }         // 2D: in the XY plane, z held at 0
     void apply(const EmitterDef &def);             // new settings; the live particles go on
     void reset();                                  // no particles, time 0, emitting
     void restart_time(); // time 0 (a loop): bursts and the start delay come round again
@@ -159,6 +160,7 @@ private:
     std::vector<float>                     mesh_area_; // running total of the triangles' areas
     std::vector<std::unique_ptr<Affector>> affectors_;
     bool                                   emitting_ = true;
+    bool                                   flat_ = false;
     int                                    frames_ = 1; // in the texture atlas
     float                                  time_ = 0;   // on the system's timeline
     float                                  debt_ = 0;   // fractional spawns carried over

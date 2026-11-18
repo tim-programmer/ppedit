@@ -374,6 +374,7 @@ json system_to_json(const ParticleSystemDef &def)
         { "prerun", def.prerun },
         { "seed", def.seed },
         { "max_systems", def.max_systems },
+        { "flat", def.flat },
         { "emitters", emitters },
     };
 }
@@ -390,6 +391,7 @@ ParticleSystemDef system_from_json(const json &j, int depth)
     get(j, "prerun", def.prerun);
     get(j, "seed", def.seed);
     get(j, "max_systems", def.max_systems);
+    get(j, "flat", def.flat);
     if (j.contains("emitters") && !j["emitters"].is_array())
     {
         throw std::runtime_error("emitters: must be an array");
