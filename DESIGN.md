@@ -294,3 +294,4 @@ Not planned: Vulkan, other camera axes, batched `apply`, ribbon trails. Each wai
 - A child system made during an update starts its own updates at the next one (50 ms late).
 - A seed change takes effect only when the system starts again (stop, run).
 - Texture paths are relative to the working directory, not the effect's file.
+- Built with CMake older than 3.24, gpuic cannot download libpng, so text has no color emoji.

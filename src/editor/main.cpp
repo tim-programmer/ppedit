@@ -317,7 +317,6 @@ Element Editor::render(Ctx)
               .child(texture_error.empty()
                       ? nullptr
                       : text(texture_error.c_str()).text_size(13).text_color(RED));
-    // (handlers go into gp_custom_el itself: raw() takes no modifiers after it)
     auto viewport = gpuic::custom(custom)
                         .flex_1()
                         .rounded(8)
