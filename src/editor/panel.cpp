@@ -2,6 +2,7 @@
 #include "editor.hpp"
 #include "io.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -13,6 +14,7 @@ using namespace gpuic;
 
 static const Color SURFACE = rgb(0x313244), HOVER = rgb(0x45475a), ACCENT = rgb(0x89b4fa);
 static const Color BASE = rgb(0x1e1e2e), SUBTEXT = rgb(0x9399b2), RED = rgb(0xf38ba8);
+static const Color TEXTC = rgb(0xcdd6f4);
 
 using Rows = std::vector<Element>;
 
@@ -69,6 +71,7 @@ void Panel::undo(Ctx cx)
     {
         return;
     }
+    generation++; // (a drag under way points into the definition being replaced)
     redo_steps.push_back(ed->def);
     ed->def = std::move(undo_steps.back());
     undo_steps.pop_back();
@@ -81,6 +84,7 @@ void Panel::redo(Ctx cx)
     {
         return;
     }
+    generation++; // (a drag under way points into the definition being replaced)
     undo_steps.push_back(ed->def);
     ed->def = std::move(redo_steps.back());
     redo_steps.pop_back();
@@ -212,6 +216,7 @@ void Panel::load_effect(Ctx cx, const std::string &file)
     bool                  ok = library.load(p.string(), err);
     if (ok)
     {
+        generation++;
         ed->library = std::move(library);
         ed->key = pp::Library::key(p.string());
         ed->def = *ed->library.find(ed->key);
@@ -335,11 +340,16 @@ template <class T> static Element number(const char *label, T *v, float step, fl
                         self.scrub_start = static_cast<float>(*v);
                         self.scrubbing = true;
                         self.scrub_stepped = false;
+                        self.drag_generation = self.generation;
                     })
                 .on_mouse_up([](Panel &self) { self.scrubbing = false; })
                 .on_drag(
                     [v, step, lo, hi](Panel &self, Ctx cx, const gp_mouse_event &ev)
                     {
+                        if (self.drag_generation != self.generation)
+                        {
+                            return; // (undone or reloaded mid-drag: `v` points into what is gone)
+                        }
                         float steps
                             = std::round((ev.position.x - self.scrub_x) / 4); // a step every 4 px
                         set(v, self.scrub_start + steps * step, lo, hi);
@@ -424,10 +434,266 @@ static void stop_value(Rows &rows, const char *label, float *v)
 }
 static void stop_value(Rows &rows, const char *label, pp::Color *c) { color(rows, label, c); }
 
+// ---- curve and gradient editors (DESIGN.md, step 16): drag a stop, double-click empty space to
+// add one, double-click a stop to remove it. A drag is one undo step (as a scrub is).
+
+constexpr float GRAPH_W = 360, GRAPH_H = 90, BAR_H = 22;
+
+// Starts dragging stop i: its place and value now, where the pointer is.
+template <class T>
+static void press_stop(Panel &self, Ctx cx, const gp_mouse_event &ev, pp::Ramp<T> *r, size_t i)
+{
+    if (i >= r->stops.size())
+    {
+        return;
+    }
+    if (ev.click_count == 2) // (not 3: that would land on the neighbour now in its place)
+    {
+        r->stops.erase(r->stops.begin() + static_cast<ptrdiff_t>(i));
+        self.changed(cx);
+        return;
+    }
+    self.drag_from = ev.position;
+    self.drag_at = r->stops[i].at;
+    if constexpr (std::is_same_v<T, float>)
+    {
+        self.drag_value = r->stops[i].value;
+    }
+    self.scrubbing = true;
+    self.scrub_stepped = false;
+    self.drag_generation = self.generation;
+}
+
+// Moves stop i along, held between its neighbours so the stops stay in order.
+template <class T>
+static void drag_stop_at(
+    Panel &self, const gp_mouse_event &ev, pp::Ramp<T> *r, size_t i, float span)
+{
+    auto &st = r->stops;
+    float lo = i > 0 ? st[i - 1].at : 0, hi = i + 1 < st.size() ? st[i + 1].at : span;
+    st[i].at
+        = std::clamp(self.drag_at + (ev.position.x - self.drag_from.x) / GRAPH_W * span, lo, hi);
+}
+
+static void insert_stop(pp::Ramp<float> *r, float at, float value)
+{
+    auto it
+        = std::find_if(r->stops.begin(), r->stops.end(), [&](const auto &s) { return s.at > at; });
+    r->stops.insert(it, { at, value });
+}
+
+static void curve_editor(Rows &rows, pp::Ramp<float> *r, float span)
+{
+    auto &st = r->stops;
+    float vmin = 0, vmax = 1;
+    for (const auto &s : st)
+    {
+        vmin = std::min(vmin, s.value);
+        vmax = std::max(vmax, s.value);
+    }
+    // (the scale is fixed for a drag: its handlers keep these, captured when it began)
+    float   lo = vmin, hi = vmax + (vmax - vmin) * 0.15f;
+    auto    x_of = [&](float at) { return std::clamp(at / span, 0.f, 1.f) * GRAPH_W; };
+    auto    y_of = [&](float v) { return GRAPH_H - (v - lo) / (hi - lo) * GRAPH_H; };
+    Element graph = div().w(GRAPH_W).h(GRAPH_H).rounded(4).bg(SURFACE).on_mouse_down(
+        [r, span, lo, hi](Panel &self, Ctx cx, const gp_mouse_event &ev)
+        {
+            if (ev.click_count == 2)
+            {
+                float at = std::clamp(ev.local.x / GRAPH_W, 0.f, 1.f) * span;
+                insert_stop(r, at, lo + (1 - ev.local.y / GRAPH_H) * (hi - lo));
+                self.changed(cx);
+            }
+        });
+    if (!st.empty())
+    { // the line, held flat before the first stop and after the last, as the ramp is
+        size_t    n = st.size() + 2;
+        gp_point *pts = static_cast<gp_point *>(gp_frame_alloc(n * sizeof(gp_point)));
+        pts[0] = { 0, y_of(st.front().value) };
+        for (size_t i = 0; i < st.size(); i++)
+        {
+            pts[i + 1] = { x_of(st[i].at), y_of(st[i].value) };
+        }
+        pts[n - 1] = { GRAPH_W, y_of(st.back().value) };
+        graph.child(polyline(pts, n)
+                .absolute()
+                .left(0)
+                .top(0)
+                .w(GRAPH_W)
+                .h(GRAPH_H)
+                .stroke_color(ACCENT)
+                .stroke_width(2));
+    }
+    for (size_t i = 0; i < st.size(); i++)
+    {
+        graph.child(div()
+                .absolute()
+                .left(x_of(st[i].at) - 5)
+                .top(y_of(st[i].value) - 5)
+                .w(10)
+                .h(10)
+                .rounded_full()
+                .bg(TEXTC)
+                .cursor_pointer()
+                .on_mouse_down([r, i](Panel &self, Ctx cx, const gp_mouse_event &ev)
+                    { press_stop(self, cx, ev, r, i); })
+                .on_drag(
+                    [r, i, span, lo, hi](Panel &self, Ctx cx, const gp_mouse_event &ev)
+                    {
+                        if (self.drag_generation == self.generation && i < r->stops.size())
+                        {
+                            drag_stop_at(self, ev, r, i, span);
+                            r->stops[i].value = self.drag_value
+                                - (ev.position.y - self.drag_from.y) / GRAPH_H * (hi - lo);
+                            self.changed(cx);
+                        }
+                    })
+                .on_mouse_up([](Panel &self) { self.scrubbing = false; }));
+    }
+    rows.push_back(std::move(graph));
+
+    // presets, between the curve's lowest and highest values (0 to 1 when it has none)
+    float v0 = st.empty() ? 0 : vmin, v1 = st.empty() ? 1 : vmax;
+    auto  preset = [r, span, v0, v1](const char *label, int kind)
+    {
+        return small_button(label).on_click(
+            [r, span, v0, v1, kind](Panel &self, Ctx cx)
+            {
+                r->stops.clear();
+                for (int k = 0; k <= 4; k++)
+                {
+                    float t = static_cast<float>(k) / 4, f = 0;
+                    switch (kind)
+                    {
+                    case 0:
+                        f = t;
+                        break; // rise
+                    case 1:
+                        f = 1 - t;
+                        break; // fall
+                    case 2:
+                        f = 1 - std::fabs(2 * t - 1);
+                        break; // pulse
+                    case 3:
+                        f = t * t;
+                        break; // ease in
+                    default:
+                        f = 1 - (1 - t) * (1 - t);
+                        break; // ease out
+                    }
+                    if (kind <= 1 && k != 0 && k != 4)
+                    {
+                        continue; // (a straight line needs only its ends)
+                    }
+                    r->stops.push_back({ t * span, v0 + (v1 - v0) * f });
+                }
+                self.changed(cx);
+            });
+    };
+    rows.push_back(div()
+            .flex_row()
+            .flex_wrap()
+            .gap(6)
+            .child(preset("rise", 0))
+            .child(preset("fall", 1))
+            .child(preset("pulse", 2))
+            .child(preset("ease in", 3))
+            .child(preset("ease out", 4)));
+}
+
+static void curve_editor(Rows &rows, pp::Ramp<pp::Color> *r, float span)
+{
+    auto   &st = r->stops;
+    auto    x_of = [&](float at) { return std::clamp(at / span, 0.f, 1.f) * GRAPH_W; };
+    auto    gc = [](pp::Color c) { return gp_color { c.r, c.g, c.b, c.a }; };
+    Element bar = div().w(GRAPH_W).h(BAR_H).rounded(4).on_mouse_down(
+        [r, span](Panel &self, Ctx cx, const gp_mouse_event &ev)
+        {
+            if (ev.click_count == 2)
+            {
+                float     at = std::clamp(ev.local.x / GRAPH_W, 0.f, 1.f) * span;
+                pp::Color c = r->stops.empty() ? pp::Color { } : r->at(at);
+                auto      it = std::find_if(
+                    r->stops.begin(), r->stops.end(), [&](const auto &s) { return s.at > at; });
+                r->stops.insert(it, { at, c });
+                self.changed(cx);
+            }
+        });
+    if (st.size() >= 2)
+    {
+        gp_color_stop *g
+            = static_cast<gp_color_stop *>(gp_frame_alloc(st.size() * sizeof(gp_color_stop)));
+        for (size_t i = 0; i < st.size(); i++)
+        {
+            g[i] = { gc(st[i].value), std::clamp(st[i].at / span, 0.f, 1.f) };
+        }
+        bar.child(raw(gp_div(gp_absolute(), gp_left(0), gp_top(0), gp_w(GRAPH_W), gp_h(BAR_H),
+            gp_rounded(4), gp_bg_linear_gradient(90, g, static_cast<int>(st.size())))));
+    }
+    else
+    {
+        bar.bg(st.empty() ? SURFACE : gc(st[0].value));
+    }
+    rows.push_back(std::move(bar));
+    Element handles = div().w(GRAPH_W).h(14);
+    for (size_t i = 0; i < st.size(); i++)
+    {
+        pp::Color c = st[i].value;
+        handles.child(div()
+                .absolute()
+                .left(x_of(st[i].at) - 5)
+                .top(0)
+                .w(10)
+                .h(14)
+                .rounded(2)
+                .bg(gp_color { c.r, c.g, c.b, 1 })
+                .border_1()
+                .border_color(TEXTC)
+                .cursor_pointer()
+                .on_mouse_down([r, i](Panel &self, Ctx cx, const gp_mouse_event &ev)
+                    { press_stop(self, cx, ev, r, i); })
+                .on_drag(
+                    [r, i, span](Panel &self, Ctx cx, const gp_mouse_event &ev)
+                    {
+                        if (self.drag_generation == self.generation && i < r->stops.size())
+                        {
+                            drag_stop_at(self, ev, r, i, span);
+                            self.changed(cx);
+                        }
+                    })
+                .on_mouse_up([](Panel &self) { self.scrubbing = false; }));
+    }
+    rows.push_back(std::move(handles));
+
+    // presets: the first stop's color (white when there is none), fading
+    pp::Color c0 = st.empty() ? pp::Color { } : st.front().value;
+    auto      preset = [r, span, c0](const char *label, bool both)
+    {
+        return small_button(label).on_click(
+            [r, span, c0, both](Panel &self, Ctx cx)
+            {
+                pp::Color on = c0, off = c0;
+                on.a = 1;
+                off.a = 0;
+                r->stops = both
+                    ? std::vector<pp::Ramp<pp::Color>::Stop> { { 0, off }, { span * 0.2f, on },
+                          { span * 0.8f, on }, { span, off } }
+                    : std::vector<pp::Ramp<pp::Color>::Stop> { { 0, on }, { span, off } };
+                self.changed(cx);
+            });
+    };
+    rows.push_back(div()
+            .flex_row()
+            .gap(6)
+            .child(preset("fade out", false))
+            .child(preset("fade in-out", true)));
+}
+
 // The stops of a ramp, each held between its neighbours so they stay in order.
 template <class T> static void ramp(Rows &rows, const char *label, pp::Ramp<T> *r, float span)
 {
     auto &stops = r->stops;
+    curve_editor(rows, r, span);
     for (size_t i = 0; i < stops.size(); i++)
     {
         float lo = i > 0 ? stops[i - 1].at : 0, hi = i + 1 < stops.size() ? stops[i + 1].at : span;

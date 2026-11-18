@@ -11,6 +11,7 @@
 
 #include <gpuic/gpuic.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -96,9 +97,16 @@ struct Panel
     std::vector<pp::ParticleSystemDef> undo_steps, redo_steps;
     std::string                        committed; // (as JSON)
     bool                               scrubbing = false, scrub_stepped = false;
-    void                               undo(gpuic::Ctx cx);
-    void                               redo(gpuic::Ctx cx);
-    void                               fresh_history();         // the definition as it is: no steps
+    gp_point                           drag_from { }; // a ramp stop's drag: where it began
+    float                              drag_at = 0, drag_value = 0;
+    // Bumped whenever the definition is replaced (undo, redo, load). A pressed element keeps its
+    // handlers until release, and they point into the definition: a drag built in an older
+    // generation must stop writing.
+    uint64_t    generation = 0;
+    uint64_t    drag_generation = 0; // the generation a drag began in
+    void        undo(gpuic::Ctx cx);
+    void        redo(gpuic::Ctx cx);
+    void        fresh_history();                                // the definition as it is: no steps
     void        restore(gpuic::Ctx cx, size_t emitters_before); // after an undo or redo
     std::string status;
     bool        status_is_error = false;

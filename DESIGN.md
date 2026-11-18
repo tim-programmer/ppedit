@@ -1,6 +1,6 @@
 # ppedit design
 
-Status: built: steps 1 to 15 of the implementation plan; 16 to 25 planned. Known limits are listed at the end.
+Status: built: steps 1 to 16 of the implementation plan; 17 to 25 planned. Known limits are listed at the end.
 
 ## Goals
 
@@ -400,8 +400,11 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
       into it and loses `friction` of its speed along it; `kill` ends it; turbulence's divergence,
       measured on a grid, is about 0; the new fields round-trip through JSON.
 16. **Curve and gradient editors.** The panel draws each ramp as a curve (float ramps) or a color
-    bar (color ramps): stops dragged in place, added by a click, removed by a double click, with
-    presets (rise, fall, pulse, ease in, ease out). Stops stay in order. Checked with a probe
+    bar (color ramps): stops dragged in place, added by a double click on empty space (a single
+    click would add one when a press meant to drag lands beside a stop), removed by a double click
+    on the stop, with presets (curves: rise, fall, pulse, ease in, ease out, between the curve's
+    lowest and highest values; colors: fade out, fade in and out). The number rows stay below,
+    for exact values. Stops stay in order. Checked with a probe
     through simulated mouse input (step 10's way), the editor having no test suite: dragging a
     stop changes the definition, undo (step 14) takes it back.
 17. **Seek and seed lock.** A system and a chain can jump to a time (`seek(t)`: start again and run
