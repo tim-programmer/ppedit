@@ -71,5 +71,6 @@ struct Panel
     pp::ParticleSystemDef *edited();               // the system `path` leads to
 };
 
-// Reads a mesh file's triangles (3 corners each) through assimp; false with a message without it.
+// Reads a mesh file's triangles (3 corners each) through assimp; false with a message when the
+// file cannot be read or has no triangles.
 bool import_mesh(const std::string &path, std::vector<pp::Vec3> &corners, std::string &error);

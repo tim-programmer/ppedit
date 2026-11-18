@@ -21,3 +21,5 @@ no single line statements after a control statement, they must all have braces.
 format with tools/check_format.sh --fix, not one clang-format -i pass.
 
 For each plan step, name its test setup using only earlier steps; if it can't be named, the step order is wrong.
+
+All dependencies come through CMake's FetchContent, pinned to a release or commit: never system libraries, never vendored copies. Only what cannot be fetched (the C library and libm, the platform's GL, display and audio libraries) comes from the system.

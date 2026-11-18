@@ -1,7 +1,6 @@
-// Mesh import for the editor's mesh shapes, through assimp when the build found it.
+// Mesh import for the editor's mesh shapes, through assimp.
 #include "editor.hpp"
 
-#ifdef PPEDIT_HAVE_ASSIMP
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
@@ -42,13 +41,3 @@ bool import_mesh(const std::string &path, std::vector<pp::Vec3> &corners, std::s
     }
     return true;
 }
-
-#else
-
-bool import_mesh(const std::string &, std::vector<pp::Vec3> &, std::string &error)
-{
-    error = "mesh import needs assimp, which this build did not find";
-    return false;
-}
-
-#endif

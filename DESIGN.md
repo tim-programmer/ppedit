@@ -14,7 +14,7 @@ Status: agreed, no open questions. Not built yet; see the implementation plan at
 |---------|----------|------------|
 | runtime | definitions, instances, simulation, JSON file format | the C++ standard library, nlohmann/json (only inside the loader's `.cpp`, for compile times) |
 | render  | GPU drawing of running systems (plain OpenGL 3.3) into the caller's framebuffer | runtime |
-| editor  | the ppedit UI, mesh import; shows the viewport in a `gp_custom` | runtime, render, gpuic, assimp (from step 7.5) |
+| editor  | the ppedit UI, mesh import; shows the viewport in a `gp_custom` | runtime, render, gpuic, assimp, stb_image (all through FetchContent) |
 
 A game takes runtime, and render if it draws with GL.
 
@@ -128,7 +128,7 @@ normal (outward from a ring or a sphere's surface, the triangle's normal on a me
 A mesh shape names a **slot**; the definition does not hold the triangles. The game fills the slot
 per instance, and can refill it every frame (a skinned creature). Only the root system's emitters
 have slots: a mesh shape inside a child system is not supported yet. The editor fills it from an assimp
-import, so any format assimp reads works.
+import: OBJ, FBX and glTF (the importers built; more are a CMake option each).
 
 Particles do not crawl over a mesh. "Purple particles travelling over the creature" is spawned on
 the surface in local space, with short lives and a small sideways velocity, so the form shimmers.
