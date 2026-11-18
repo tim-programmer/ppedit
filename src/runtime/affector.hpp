@@ -52,8 +52,32 @@ struct Flocking
     float  cohesion = 0.5f;    // move to the neighbours' middle
     size_t max_neighbours = 8; // a cap on each particle's interactions, so dense flocks stay cheap
 };
-using AffectorDef
-    = std::variant<Gravity, Drag, ColorRamp, SizeRamp, Wind, Turbulence, Attractor, Flocking>;
+struct SpinRamp
+{
+    Ramp<float> ramp; // the sprite's spin, degrees a second, over age / lifetime
+};
+struct SizeBySpeed
+{
+    Ramp<float> ramp; // size, over speed (units a second)
+};
+struct ColorBySpeed
+{
+    Ramp<Color> ramp; // over speed (units a second)
+};
+struct LimitSpeed
+{
+    float max = 300; // units a second
+};
+struct Collide
+{
+    Vec3  point;              // on the plane, in the world (as the attractor's)
+    Vec3  normal { 0, 1, 0 }; // the side particles stay on
+    float bounce = 0.5f;      // of the speed into the plane, kept going out of it
+    float friction = 0.1f;    // of the speed along the plane, lost at the hit
+    bool  kill = false;       // the particle ends at the plane instead
+};
+using AffectorDef = std::variant<Gravity, Drag, ColorRamp, SizeRamp, Wind, Turbulence, Attractor,
+    Flocking, SpinRamp, SizeBySpeed, ColorBySpeed, LimitSpeed, Collide>;
 
 // Instances: one per emitter, so an affector may keep state between begin and apply.
 class Affector
@@ -63,6 +87,12 @@ public:
     // Once an update, before apply: a look at the whole collection.
     virtual void begin(std::span<const Particle> all) { (void)all; }
     virtual void apply(Particle &p, float dt) = 0;
+    // Once the particle has moved this update: for what must hold where it ended (a collision).
+    virtual void after(Particle &p, float dt)
+    {
+        (void)p;
+        (void)dt;
+    }
 };
 
 std::unique_ptr<Affector> make_affector(const AffectorDef &def);

@@ -26,6 +26,7 @@
       "affectors": [
         { "type": "gravity", "acceleration": [0, -650, 0] },
         { "type": "drag", "amount": 1.5 },
+        { "type": "collide", "point": [0, 0, 0], "normal": [0, 1, 0], "bounce": 0.35, "friction": 0.3 },
         { "type": "color_ramp", "ramp": [[0, [1, 0.95, 0.7, 1]], [0.6, [1, 0.5, 0.1, 0.8]], [1, [1, 0.2, 0, 0]]] },
         { "type": "size_ramp", "ramp": [[0, 4], [1, 1]] }
       ]
@@ -60,6 +61,8 @@
       "blend": "alpha",
       "max_particles": 200,
       "texture": { "path": "../textures/smoke.png" },
+      "rotation": [-180, 180],
+      "spin": [-40, 40],
       "affectors": [
         { "type": "gravity", "acceleration": [0, 50, 0] },
         { "type": "turbulence", "strength": 30, "frequency": 0.02 },

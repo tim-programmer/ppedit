@@ -28,6 +28,8 @@
       "blend": "alpha",
       "max_particles": 200,
       "texture": { "path": "../textures/smoke.png" },
+      "rotation": [-180, 180],
+      "spin": [-40, 40],
       "affectors": [
         { "type": "gravity", "acceleration": [0, 40, 0] },
         { "type": "turbulence", "strength": 25, "frequency": 0.02 },

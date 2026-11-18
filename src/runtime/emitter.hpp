@@ -87,6 +87,7 @@ struct EmitterDef
     std::vector<Burst> bursts;
     float              start_delay = 0; // seconds on the system's timeline
     Range              speed { 1, 1 }, life { 1, 1 }, size { 1, 1 };
+    Range              rotation, spin; // the sprite's start angle and its rate: degrees, a second
     Vec3               direction { 0, 1, 0 }; // in the parent's frame
     float              spread = 0;            // cone half-angle, degrees
     Color              color_min, color_max;  // each particle picks a point between them

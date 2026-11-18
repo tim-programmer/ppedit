@@ -29,6 +29,8 @@
       "max_particles": 300,
       "blend": "alpha",
       "texture": { "path": "../textures/smoke.png" },
+      "rotation": [-180, 180],
+      "spin": [-40, 40],
       "affectors": [
         { "type": "drag", "amount": 1.5 },
         { "type": "turbulence", "strength": 40, "frequency": 0.02 },

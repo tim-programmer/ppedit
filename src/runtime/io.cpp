@@ -172,6 +172,27 @@ json affector_to_json(const AffectorDef &a)
         return { { "type", "turbulence" }, { "strength", t->strength },
             { "frequency", t->frequency } };
     }
+    if (auto r = std::get_if<SpinRamp>(&a))
+    {
+        return { { "type", "spin_ramp" }, { "ramp", r->ramp } };
+    }
+    if (auto r = std::get_if<SizeBySpeed>(&a))
+    {
+        return { { "type", "size_by_speed" }, { "ramp", r->ramp } };
+    }
+    if (auto r = std::get_if<ColorBySpeed>(&a))
+    {
+        return { { "type", "color_by_speed" }, { "ramp", r->ramp } };
+    }
+    if (auto l = std::get_if<LimitSpeed>(&a))
+    {
+        return { { "type", "limit_speed" }, { "max", l->max } };
+    }
+    if (auto c = std::get_if<Collide>(&a))
+    {
+        return { { "type", "collide" }, { "point", c->point }, { "normal", c->normal },
+            { "bounce", c->bounce }, { "friction", c->friction }, { "kill", c->kill } };
+    }
     if (auto at = std::get_if<Attractor>(&a))
     {
         return { { "type", "attractor" }, { "point", at->point }, { "strength", at->strength },
@@ -233,6 +254,40 @@ AffectorDef affector_from_json(const json &j)
         get(j, "min_distance", a.min_distance);
         return a;
     }
+    if (type == "spin_ramp")
+    {
+        SpinRamp r;
+        get(j, "ramp", r.ramp);
+        return r;
+    }
+    if (type == "size_by_speed")
+    {
+        SizeBySpeed r;
+        get(j, "ramp", r.ramp);
+        return r;
+    }
+    if (type == "color_by_speed")
+    {
+        ColorBySpeed r;
+        get(j, "ramp", r.ramp);
+        return r;
+    }
+    if (type == "limit_speed")
+    {
+        LimitSpeed l;
+        get(j, "max", l.max);
+        return l;
+    }
+    if (type == "collide")
+    {
+        Collide c;
+        get(j, "point", c.point);
+        get(j, "normal", c.normal);
+        get(j, "bounce", c.bounce);
+        get(j, "friction", c.friction);
+        get(j, "kill", c.kill);
+        return c;
+    }
     if (type == "flocking")
     {
         Flocking f;
@@ -276,6 +331,8 @@ json emitter_to_json(const EmitterDef &e)
         { "speed", e.speed },
         { "life", e.life },
         { "size", e.size },
+        { "rotation", e.rotation },
+        { "spin", e.spin },
         { "direction", e.direction },
         { "spread", e.spread },
         { "color_min", e.color_min },
@@ -315,6 +372,8 @@ EmitterDef emitter_from_json(const json &j, int depth)
     get(j, "speed", e.speed);
     get(j, "life", e.life);
     get(j, "size", e.size);
+    get(j, "rotation", e.rotation);
+    get(j, "spin", e.spin);
     get(j, "direction", e.direction);
     get(j, "spread", e.spread);
     get(j, "color_min", e.color_min);

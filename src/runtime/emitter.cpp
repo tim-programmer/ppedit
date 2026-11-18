@@ -256,6 +256,9 @@ void Emitter::spawn(const Particle &parent, Vec3 origin, float age, size_t *syst
     p.orientation = turn;
     p.color = lerp(def_.color_min, def_.color_max, rng_.next());
     p.size = rng_.in(def_.size);
+    p.rotation = rng_.in(def_.rotation) * PI / 180.f;
+    p.spin = rng_.in(def_.spin) * PI / 180.f;
+    p.rotation += p.spin * age; // (as its position: where it is, spawned `age` ago)
     p.age = age;
     p.lifetime = life;
     if (systems)
@@ -324,6 +327,10 @@ void Emitter::live(
             a->apply(p, dt);
         }
         integrate(p, dt);
+        for (auto &a : affectors_)
+        {
+            a->after(p, dt);
+        }
         if (flat_)
         {
             hold_flat(p);

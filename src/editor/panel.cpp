@@ -537,6 +537,8 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity 
     range(rows, "speed", &e->speed, 5, 0, 1e5f);
     range(rows, "life", &e->life, 0.05f, 0.01f, 1e3f);
     range(rows, "size", &e->size, 0.5f, 0, 1e4f);
+    range(rows, "rotation", &e->rotation, 5, -360, 360);
+    range(rows, "spin", &e->spin, 10, -3600, 3600);
     vec3(rows, "direction", &e->direction, 0.05f, -1, 1);
     rows.push_back(number("spread", &e->spread, 1, 0, 180));
     color(rows, "color min", &e->color_min);
@@ -601,7 +603,8 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e)
     {
         pp::AffectorDef         &a = e->affectors[i];
         static const char *const names[] = { "Gravity", "Drag", "Color ramp", "Size ramp", "Wind",
-            "Turbulence", "Attractor", "Flocking" };
+            "Turbulence", "Attractor", "Flocking", "Spin ramp", "Size by speed", "Color by speed",
+            "Limit speed", "Collide" };
         static_assert(std::size(names) == std::variant_size_v<pp::AffectorDef>);
         rows.push_back(div()
                 .flex_row()
@@ -655,6 +658,30 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e)
             rows.push_back(number("cohesion", &f->cohesion, 0.1f, 0, 100));
             rows.push_back(number("max neighbours", &f->max_neighbours, 1, 1, 64));
         }
+        else if (auto r = std::get_if<pp::SpinRamp>(&a))
+        {
+            ramp(rows, "spin", &r->ramp, 1);
+        }
+        else if (auto r = std::get_if<pp::SizeBySpeed>(&a))
+        {
+            ramp(rows, "size", &r->ramp, 1000);
+        }
+        else if (auto r = std::get_if<pp::ColorBySpeed>(&a))
+        {
+            ramp(rows, "color", &r->ramp, 1000);
+        }
+        else if (auto l = std::get_if<pp::LimitSpeed>(&a))
+        {
+            rows.push_back(number("max speed", &l->max, 10, 0, 1e5f));
+        }
+        else if (auto c = std::get_if<pp::Collide>(&a))
+        {
+            vec3(rows, "point", &c->point, 5, -1e4f, 1e4f);
+            vec3(rows, "normal", &c->normal, 0.1f, -1, 1);
+            rows.push_back(number("bounce", &c->bounce, 0.05f, 0, 2));
+            rows.push_back(number("friction", &c->friction, 0.05f, 0, 1));
+            rows.push_back(toggle("kill on hit", &c->kill));
+        }
     }
     // (a handler keeps only plain captures: the kind, not a def holding ramps)
     auto add = [e](const char *label, size_t kind)
@@ -662,9 +689,10 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e)
         return small_button(label).on_click(
             [e, kind](Panel &self, Ctx cx)
             {
-                static const pp::AffectorDef defaults[]
-                    = { pp::Gravity { }, pp::Drag { }, pp::ColorRamp { }, pp::SizeRamp { },
-                          pp::Wind { }, pp::Turbulence { }, pp::Attractor { }, pp::Flocking { } };
+                static const pp::AffectorDef defaults[] = { pp::Gravity { }, pp::Drag { },
+                    pp::ColorRamp { }, pp::SizeRamp { }, pp::Wind { }, pp::Turbulence { },
+                    pp::Attractor { }, pp::Flocking { }, pp::SpinRamp { }, pp::SizeBySpeed { },
+                    pp::ColorBySpeed { }, pp::LimitSpeed { }, pp::Collide { } };
                 e->affectors.push_back(defaults[kind]);
                 self.changed(cx);
             });
@@ -681,7 +709,12 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e)
             .child(add("+ wind", 4))
             .child(add("+ turbulence", 5))
             .child(add("+ attractor", 6))
-            .child(add("+ flocking", 7)));
+            .child(add("+ flocking", 7))
+            .child(add("+ spin ramp", 8))
+            .child(add("+ size by speed", 9))
+            .child(add("+ color by speed", 10))
+            .child(add("+ limit speed", 11))
+            .child(add("+ collide", 12)));
 }
 
 Element Panel::render(Ctx)

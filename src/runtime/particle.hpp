@@ -21,6 +21,8 @@ struct Particle
     Vec3     angular_velocity; // radians per second, about an axis in its own frame
     Color    color;
     float    size = 1;
+    float    rotation = 0,
+             spin = 0; // the sprite's angle in the plane it faces, and its rate (radians)
     float    age = 0, lifetime = 1; // seconds; dies when age reaches lifetime
     uint16_t frame = 0;             // of the emitter's texture atlas
 };
@@ -31,6 +33,7 @@ inline void integrate(Particle &p, float dt)
     p.velocity += p.acceleration * dt;
     p.position += p.velocity * dt;
     p.orientation = integrate(p.orientation, p.angular_velocity, dt);
+    p.rotation += p.spin * dt;
     p.age += dt;
 }
 

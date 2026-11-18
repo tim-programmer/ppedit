@@ -20,10 +20,13 @@ namespace
         {
         }
         void apply(Particle &p, float dt) override;
+        void after(Particle &p, float dt) override;
 
     private:
         Def d_;
     };
+
+    template <class Def> void Of<Def>::after(Particle &, float) { }
 
     float life_t(const Particle &p) { return p.lifetime > 0 ? p.age / p.lifetime : 1; }
 
@@ -71,6 +74,71 @@ namespace
             std::sin(q.z * 1.1f + q.x * 0.9f + t * 1.3f + 2.3f),
             std::sin(q.x * 1.2f + q.y * 0.8f + t * 0.9f + 0.5f) }
             * d_.strength;
+    }
+
+    template <> void Of<SpinRamp>::apply(Particle &p, float)
+    {
+        if (!d_.ramp.empty())
+        {
+            p.spin = d_.ramp.at(life_t(p)) * 3.14159265f / 180.f;
+        }
+    }
+
+    template <> void Of<SizeBySpeed>::apply(Particle &p, float)
+    {
+        if (!d_.ramp.empty())
+        {
+            p.size = d_.ramp.at(length(p.velocity));
+        }
+    }
+
+    template <> void Of<ColorBySpeed>::apply(Particle &p, float)
+    {
+        if (!d_.ramp.empty())
+        {
+            p.color = d_.ramp.at(length(p.velocity));
+        }
+    }
+
+    template <> void Of<LimitSpeed>::apply(Particle &p, float)
+    {
+        float speed = length(p.velocity);
+        if (speed > d_.max && speed > 0)
+        {
+            p.velocity = p.velocity * (std::max(d_.max, 0.f) / speed);
+        }
+    }
+
+    template <> void Of<Collide>::apply(Particle &, float) { }
+
+    // After the move: a particle that crossed the plane is put back on it, its speed into it
+    // turned out by `bounce`, its speed along it cut by `friction` (or it ends there).
+    template <> void Of<Collide>::after(Particle &p, float)
+    {
+        float len = length(d_.normal);
+        if (len <= 0)
+        {
+            return;
+        }
+        Vec3  n = d_.normal * (1 / len);
+        float depth = dot(p.position - d_.point, n);
+        if (depth >= 0)
+        {
+            return;
+        }
+        if (d_.kill)
+        {
+            p.age = p.lifetime;
+            return;
+        }
+        p.position = p.position - n * depth;
+        float into = dot(p.velocity, n);
+        if (into < 0)
+        {
+            Vec3 along = p.velocity - n * into;
+            p.velocity = along * (1 - std::clamp(d_.friction, 0.f, 1.f))
+                - n * (into * std::max(d_.bounce, 0.f));
+        }
     }
 
     template <> void Of<Attractor>::apply(Particle &p, float dt)

@@ -1,6 +1,6 @@
 # ppedit design
 
-Status: built: steps 1 to 14 of the implementation plan; 15 to 24 planned. Known limits are listed at the end.
+Status: built: steps 1 to 15 of the implementation plan; 16 to 25 planned. Known limits are listed at the end.
 
 ## Goals
 
@@ -376,16 +376,29 @@ next starts. The C prototype stays runnable until step 6 replaces it, then it is
     settings are not steps; a whole drag-scrub is one. Up to 200 steps; opening an effect starts
     afresh. Checked with a probe (the editor has no test suite).
 
-Steps 15 to 24 come from a review of web particle designers (particlefx.studio, NixieFX,
+Steps 15 to 25 come from a review of web particle designers (particlefx.studio, NixieFX,
 three.quarks): what they offer that ppedit lacks, cheapest and most useful first.
 
-15. **More motion, one runtime step.** A spin range at spawn (angular velocity about the facing
-    axis) and a rotation-over-life affector; speed-based affectors (size, color by speed; limit
-    speed); a plane-collision affector (a plane in the system's frame, bounce and friction, kill
-    on hit optional); curl noise as a turbulence mode (divergence-free swirls). Tests, on the
-    affector and emitter setups of steps 2 and 3: a spin range gives spins within it; a speed
-    ramp sets size from speed; a particle falling on the plane bounces back with the restitution
-    given, never below it; curl noise has no divergence (measured on a grid).
+15. **More motion, one runtime step.**
+    - *Spin*: a particle gains a sprite `rotation` (an angle in the plane it faces) and a `spin`
+      (that angle's rate). Not its 3D orientation, which places flat sprites and frames: turning
+      that would tip a flat sprite out of its plane, and 2D effects hold it. An emitter gives a
+      start `rotation` range and a `spin` range (degrees); the renderer turns each quad by it.
+    - *Affectors*: `spin_ramp` (spin over life), `size_by_speed` and `color_by_speed` (a ramp
+      over speed), `limit_speed` (a cap on speed), `collide` (a plane in the world, like the
+      attractor's point: `bounce` keeps that share of the speed into the plane, `friction` takes
+      that share of the speed along it, `kill` ends the particle instead). Affectors gain an
+      `after` hook, run once a particle has moved, so a collision is exact: nothing ends an
+      update below the plane.
+    - *Curl noise*, the review's suggestion, is not needed: the turbulence field is already
+      divergence free (each of its components varies only along the other two axes), which is
+      what curl noise is for. A test holds it to that.
+    - Tests, on step 2's emitter and step 3's affector setups: spins and rotations fall in their
+      ranges, and a spin turns the rotation by spin x time; `spin_ramp` sets spin from age;
+      `size_by_speed` and `color_by_speed` follow speed; `limit_speed` caps it; a particle falling
+      on the plane is never below it after an update, and leaves it with `bounce` of its speed
+      into it and loses `friction` of its speed along it; `kill` ends it; turbulence's divergence,
+      measured on a grid, is about 0; the new fields round-trip through JSON.
 16. **Curve and gradient editors.** The panel draws each ramp as a curve (float ramps) or a color
     bar (color ramps): stops dragged in place, added by a click, removed by a double click, with
     presets (rise, fall, pulse, ease in, ease out). Stops stay in order. Checked with a probe
@@ -397,8 +410,9 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
     seek(t) gives the same particles as running to t; two runs with a locked seed match.
 18. **Sub-emitters on death.** An emitter can start a child system (or a burst of particles from
     another emitter definition) where each of its particles dies: a firework's star bursting into
-    sparks. Counts toward the systems cap (step 7.3). Tests, on step 7.3's fireworks setup: each
-    dying particle starts one; the cap holds; nothing starts for particles killed by a stop.
+    sparks. Counts toward the systems cap (step 7.3). Tests, on step 7.3's child-system test
+    setup (a launcher emitting rockets) with the step 12/13 firework example as the visual check:
+    each dying particle starts one; the cap holds; nothing starts for particles killed by a stop.
 19. **Timeline view.** Below the viewport: each emitter as a clip (start delay to the end of its
     rate ramp, or the system's duration), each linked effect as a clip where it starts (time and
     end links placed, event links shown at the moment they fired). Clicking a time seeks
@@ -411,24 +425,31 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
     count and size; the first and last frames of a loop capture differ by less than a threshold.
 21. **Godot, baked.** From step 20's capture: the spritesheet and a Godot `SpriteFrames` resource
     (`.tres`) naming its frames and speed, ready for an `AnimatedSprite2D`. Exact to the editor,
-    but a recording. Tests: the `.tres` text lists every frame region and the speed (checked
-    against Godot's text format, without Godot).
+    but a recording. Tests: the `.tres` written for a small fixed capture matches a golden file in
+    `tests/fixtures/` (written by hand from Godot's documented text format, and once opened in
+    Godot to confirm it); every frame region and the speed are in it.
 22. **Godot, native particles.** Translates an effect into a Godot scene (`.tscn`): a
     `GPUParticles3D` (or `2D`, for a flat effect) per emitter, with a `ParticleProcessMaterial`.
     Carried over: amount and lifetime from rate and life, bursts (one-shot), box and sphere shapes
     (mesh from the mesh slot's file), direction and spread, speed, gravity, drag (damping), wind
     (as gravity plus damping), color and size ramps (gradients and curves), atlas textures
-    (flipbook animation), additive or alpha blend. Not carried over, and listed in a report
-    beside the scene: chains, flocking, attractors, rate ramps, the flat fan, child systems,
-    mesh slots filled at run time. Tests: the scene text for each example has the expected nodes
-    and values; the report names what was left out.
+    (flipbook animation), additive or alpha blend. A mesh shape needs a mesh file: the export asks
+    for one per slot (a slot holds no file, step 7.5), and without one exports a box and says so.
+    Not carried over, and listed in a report beside the scene: chains, flocking, attractors, rate
+    ramps, the flat fan, child systems, meshes filled at run time. Tests: for the step 12 and 13
+    examples, the scene text has the expected nodes and values (golden files, as step 21's); the
+    report names what was left out.
 23. **Example browser.** The editor lists `examples/effects/` (and the effects folder) with a
     thumbnail each (step 20's capture, cached beside the file); a click opens it. Checked with a
     probe: the list matches the folder; a click loads the effect.
-24. **MCP server and trails.** Two larger items, each its own step when reached: an MCP server
-    (`ppedit-mcp`) giving coding agents tools to create, edit, check and preview effects through
-    the runtime and the JSON format; and ribbon trails (a connected strip behind a particle, a
-    new kind of drawing in the renderer).
+24. **MCP server.** `ppedit-mcp`, giving coding agents tools to create, edit, check (load and run,
+    as the examples test does) and preview (step 20's capture) effects through the runtime and
+    the JSON format. Tests, on step 4's JSON and step 20's capture: each tool's result for a
+    known request (create an effect, set a field, run the check on a broken file).
+25. **Ribbon trails.** A connected strip behind a particle: its positions kept over the last
+    updates, drawn as one strip per particle, its width and color over its length. Tests, on
+    step 2's emitter: a trail keeps at most its length of points, its points follow the
+    particle's path; the strip is checked in the editor with a probe and step 20's capture.
 
 Not planned: Vulkan, other camera axes, batched `apply`. Each waits for a need.
 

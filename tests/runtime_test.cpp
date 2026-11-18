@@ -884,6 +884,108 @@ static void test_teleport()
     CHECK(near(attached.emitters()[0].particles()[0].position, { 0, 50, 0 }));
 }
 
+static void test_more_motion()
+{
+    // spins and start angles fall in their ranges; a spin turns the angle as time goes
+    pp::EmitterDef d = long_lived();
+    d.rate = 2000;
+    d.rotation = { -30, 30 };
+    d.spin = { 90, 180 };
+    pp::Emitter e(d, 1);
+    e.update({ }, pp::FixedStep::dt);
+    CHECK(!e.particles().empty());
+    for (const pp::Particle &p : e.particles())
+    {
+        float start = p.rotation - p.spin * p.age;
+        CHECK(p.spin >= PI / 2 - 1e-4f && p.spin <= PI + 1e-4f);
+        CHECK(start >= -PI / 6 - 1e-4f && start <= PI / 6 + 1e-4f);
+    }
+
+    // spin over life, size and color by speed, a speed limit
+    pp::Particle p;
+    p.lifetime = 2;
+    p.age = 1;
+    p.velocity = { 30, 40, 0 }; // 50 a second
+    pp::make_affector(pp::SpinRamp { { { { 0, 0 }, { 1, 180 } } } })->apply(p, 0.05f);
+    CHECK(near(p.spin, PI / 2));
+    pp::make_affector(pp::SizeBySpeed { { { { 0, 2 }, { 100, 12 } } } })->apply(p, 0.05f);
+    CHECK(near(p.size, 7));
+    pp::make_affector(pp::ColorBySpeed { { { { 0, { 0, 0, 0, 1 } }, { 100, { 1, 1, 1, 1 } } } } })
+        ->apply(p, 0.05f);
+    CHECK(near(p.color.r, 0.5f));
+    pp::make_affector(pp::LimitSpeed { 10 })->apply(p, 0.05f);
+    CHECK(near(pp::length(p.velocity), 10) && near(p.velocity, { 6, 8, 0 }));
+
+    // a falling particle is never below the plane after an update, bounces, loses some slide
+    pp::EmitterDef fall = long_lived();
+    fall.rate = 0;
+    fall.bursts = { { 0, 1 } };
+    fall.speed = { 0, 0 };
+    fall.offset = { 0, 20, 0 };
+    fall.affectors = { pp::Gravity { { 0, -400, 0 } },
+        pp::Collide { { 0, 0, 0 }, { 0, 1, 0 }, 0.5f, 0.25f, false } };
+    pp::Emitter  ball(fall, 1);
+    pp::Particle mover;
+    mover.velocity = { 100, 0, 0 }; // inherited: it slides along +X as it falls
+    ball.update(mover, pp::FixedStep::dt);
+    mover.velocity = { };
+    float lowest = 1e9f;
+    bool  bounced = false;
+    for (int i = 0; i < 40 && !ball.particles().empty(); i++)
+    {
+        pp::Vec3 before = ball.particles()[0].velocity;
+        ball.update(mover, pp::FixedStep::dt);
+        const pp::Particle &q = ball.particles()[0];
+        lowest = std::fmin(lowest, q.position.y);
+        if (!bounced && q.velocity.y > 0 && before.y < 0)
+        {
+            bounced = true;
+            // half the speed into it, out again (the update's gravity taken off first)
+            float into = before.y - 400 * pp::FixedStep::dt;
+            CHECK(std::fabs(q.velocity.y + into * 0.5f) < 1e-2f);
+            CHECK(near(q.velocity.x, before.x * 0.75f)); // a quarter of the slide lost
+        }
+    }
+    CHECK(bounced && lowest >= -1e-4f);
+
+    // kill: it ends at the plane
+    fall.affectors = { pp::Gravity { { 0, -400, 0 } },
+        pp::Collide { { 0, 0, 0 }, { 0, 1, 0 }, 0.5f, 0, true } };
+    pp::Emitter ends(fall, 1);
+    for (int i = 0; i < 40; i++)
+    {
+        ends.update({ }, pp::FixedStep::dt);
+    }
+    CHECK(ends.particles().empty());
+
+    // turbulence's field is divergence free (no curl mode needed), measured on a grid
+    auto turb = pp::make_affector(pp::Turbulence { 50, 0.05f });
+    auto field = [&](pp::Vec3 at)
+    {
+        pp::Particle q;
+        q.position = at;
+        q.age = 0.3f;
+        turb->apply(q, 0.05f);
+        return q.acceleration;
+    };
+    float worst = 0, h = 0.01f;
+    for (float x = -100; x <= 100; x += 37)
+    {
+        for (float y = -100; y <= 100; y += 41)
+        {
+            for (float z = -100; z <= 100; z += 43)
+            {
+                float div = (field({ x + h, y, z }).x - field({ x - h, y, z }).x
+                                + field({ x, y + h, z }).y - field({ x, y - h, z }).y
+                                + field({ x, y, z + h }).z - field({ x, y, z - h }).z)
+                    / (2 * h);
+                worst = std::fmax(worst, std::fabs(div));
+            }
+        }
+    }
+    CHECK(worst < 0.05f); // (the field's own scale: strength 50 x frequency 0.05 = 2.5)
+}
+
 static void test_system_controls()
 {
     using State = pp::ParticleSystem::State;
@@ -943,6 +1045,8 @@ static pp::ParticleSystemDef everything()
     e.shape = pp::Shape::Sphere;
     e.offset = { 1, 2, 3 };
     e.inherit = 0.25f;
+    e.rotation = { -10, 10 };
+    e.spin = { 30, 60 };
     e.radius = 1.5f;
     e.extent = { 2, 3, 4 };
     e.surface = true;
@@ -965,7 +1069,10 @@ static pp::ParticleSystemDef everything()
         pp::ColorRamp { { { { 0, { 1, 1, 1, 1 } }, { 1, { 0, 0, 0, 0 } } } } },
         pp::SizeRamp { { { { 0, 1 }, { 1, 0 } } } }, pp::Wind { { 1, 2, 3 }, 0.75f },
         pp::Turbulence { 12, 0.25f }, pp::Attractor { { 4, 5, 6 }, -50, 2 },
-        pp::Flocking { 15, 40, 2, 0.75f, 5 } };
+        pp::Flocking { 15, 40, 2, 0.75f, 5 }, pp::SpinRamp { { { { 0, 90 }, { 1, -90 } } } },
+        pp::SizeBySpeed { { { { 0, 1 }, { 100, 5 } } } },
+        pp::ColorBySpeed { { { { 0, { 1, 0, 0, 1 } } } } }, pp::LimitSpeed { 250 },
+        pp::Collide { { 0, -5, 0 }, { 0, 1, 0 }, 0.3f, 0.2f, true } };
     e.texture = { "flame.png", 4, 2, pp::Frames::OverLife };
     e.blend = pp::Blend::Alpha;
     e.facing = pp::Facing::Velocity;
@@ -1376,6 +1483,7 @@ int main(int argc, char **argv)
     test_affectors();
     test_system_time();
     test_system_controls();
+    test_more_motion();
     test_teleport();
     test_flat();
     test_flocking();

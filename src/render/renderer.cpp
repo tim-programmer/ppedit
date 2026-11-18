@@ -21,6 +21,8 @@ layout(location = 3) in vec4 a_rot;
 layout(location = 4) in vec4 a_color;
 layout(location = 5) in float a_size;
 layout(location = 6) in uint a_frame;
+layout(location = 7) in float a_turn; // the sprite's rotation
+layout(location = 8) in float a_spin;
 uniform mat4 u_view, u_proj;
 uniform float u_t;
 uniform int u_facing; // 0 camera, 1 flat, 2 velocity
@@ -34,6 +36,10 @@ void main() {
   vec3 v = a_vel + a_acc * u_t;
   vec3 p = a_pos + a_vel * u_t + 0.5 * a_acc * u_t * u_t;
   vec3 off;
+  if (u_facing != 2) { // the sprite turned in its plane (not a spark stretched along its path)
+    float a = a_turn + a_spin * u_t, cs = cos(a), sn = sin(a);
+    k = vec2(k.x * cs - k.y * sn, k.x * sn + k.y * cs);
+  }
   if (u_facing == 0) {
     vec3 right = vec3(u_view[0][0], u_view[1][0], u_view[2][0]);
     vec3 up = vec3(u_view[0][1], u_view[1][1], u_view[2][1]);
@@ -148,6 +154,8 @@ Renderer::Renderer(gl::GetProc get_proc)
     attr(3, 4, offsetof(Particle, orientation));
     attr(4, 4, offsetof(Particle, color));
     attr(5, 1, offsetof(Particle, size));
+    attr(7, 1, offsetof(Particle, rotation));
+    attr(8, 1, offsetof(Particle, spin));
     gl_.EnableVertexAttribArray(6);
     gl_.VertexAttribIPointer(6, 1, gl::UNSIGNED_SHORT, stride,
         reinterpret_cast<const void *>(offsetof(Particle, frame)));
