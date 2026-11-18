@@ -1,6 +1,9 @@
 {
   "duration": 5,
   "loop": true,
+  "links": [
+    { "when": "event", "event": "cast", "start": "firebolt.json", "finish": true }
+  ],
   "emitters": [
     {
       "rate": 140,

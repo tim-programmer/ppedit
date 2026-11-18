@@ -1,6 +1,9 @@
 {
   "duration": 10,
   "loop": true,
+  "links": [
+    { "when": "event", "event": "hit", "start": "fire_impact.json", "finish": true }
+  ],
   "emitters": [
     {
       "shape": "sphere",

@@ -45,7 +45,7 @@ FetchContent_MakeAvailable(assimp)
 
 # The particle runtime a game embeds (DESIGN.md): no UI, no GL.
 add_library(ppruntime STATIC src/runtime/math.cpp src/runtime/emitter.cpp src/runtime/affector.cpp
-  src/runtime/system.cpp src/runtime/io.cpp)
+  src/runtime/system.cpp src/runtime/io.cpp src/runtime/library.cpp src/runtime/effect.cpp)
 target_include_directories(ppruntime PUBLIC src/runtime)
 target_link_libraries(ppruntime PRIVATE nlohmann_json::nlohmann_json)
 

@@ -2,6 +2,8 @@
 // definition panel (panel.cpp).
 #pragma once
 
+#include "effect.hpp"
+#include "library.hpp"
 #include "preview.hpp"
 #include "renderer.hpp"
 #include "settings.hpp"
@@ -16,9 +18,16 @@
 
 struct Editor
 {
-    pp::ParticleSystemDef def;    // what is edited and saved
-    pp::ParticleSystem    system; // running from `def`
-    gp_entity             panel { };
+    pp::ParticleSystemDef       def;     // the opened effect: what is edited and saved
+    pp::Library                 library; // it, and every effect it links to (DESIGN.md, Chains)
+    std::string                 key = "(unsaved)"; // its key in the library
+    std::unique_ptr<pp::Effect> effect;            // the chain, running from it
+    gp_entity                   panel { };
+
+    void restart();             // the chain again from the opened effect: after a load, a rebuild
+    pp::ParticleSystem *root(); // the opened effect's running system, or null once it ended
+    std::map<std::string, Preview> previews; // the linked effects' preview settings, by key
+    const Preview                 &preview_of(const std::string &effect_key);
 
     // the viewport: GL objects made in init, freed in destroy
     gp_custom                     custom { };
@@ -33,7 +42,7 @@ struct Editor
     Preview  preview;         // how the editor moves the effect, as a game would
     double   motion_time = 0; // seconds into the motion
     void     start_motion();  // from the motion's start: after a load, a rebuild or a new choice
-    void     move(float dt);  // one frame of it, before the system updates
+    void     move(float dt);  // one frame of it, before the chain updates
     gp_point last { };
 
     double      last_time = 0, start = 0;
@@ -47,6 +56,7 @@ struct Editor
 
     std::vector<pp::Vec3> mesh; // the imported preview mesh: every mesh slot is filled with it
     void                  refill_meshes();
+    void                  fill_meshes(pp::ParticleSystem &s);
 
     // Emitter textures, loaded from their paths (relative to the working directory) on first
     // draw. A path that failed to load is kept as 0, the soft dot, and named in texture_error.
@@ -56,8 +66,9 @@ struct Editor
 
     explicit Editor(const pp::ParticleSystemDef &d)
         : def(d)
-        , system(d)
     {
+        library.put(key, def);
+        restart();
     }
 
     void           init(const gp_gpu *gpu);
@@ -74,6 +85,7 @@ struct Panel
     gp_entity           file_input { };    // the file path's text input
     gp_entity           mesh_input { };    // the mesh file's
     gp_entity           texture_input { }; // a texture's, for the emitter shown
+    gp_entity           event_input { };   // an event name, for a link
     std::vector<size_t> path; // emitter indexes from the root down to the child system edited
     size_t              selected = 0; // the emitter shown, in the system edited
     float               scrub_x = 0, scrub_start = 0;
@@ -89,6 +101,7 @@ struct Panel
     void save_effect(gpuic::Ctx cx, const std::string &file);
     void load_effect(gpuic::Ctx cx, const std::string &file);
     void import(gpuic::Ctx cx, const std::string &file);
+    void add_link(gpuic::Ctx cx, const std::string &file); // an end link to that effect
     void set_texture(
         gpuic::Ctx cx, const std::vector<size_t> &at, size_t index, const std::string &file);
     void show(bool ok, const std::string &message, gpuic::Ctx cx); // the status line

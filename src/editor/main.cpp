@@ -100,35 +100,82 @@ static void on_circle(const Preview &p, double t, pp::Vec3 &at, pp::Quat &facing
     facing = pp::from_axis_angle({ 0, 1, 0 }, -(a + 3.14159265f / 2));
 }
 
+void Editor::restart()
+{
+    effect = std::make_unique<pp::Effect>(library, key,
+        [this](pp::Effect::Running &r)
+        {
+            fill_meshes(*r.system);
+            const Preview &p = preview_of(r.key);
+            if (!r.root && p.motion == Preview::Motion::Fly)
+            {
+                r.system->velocity = { p.speed, 0, 0 }; // (a linked one flies, without coming back)
+            }
+        });
+    start_motion();
+}
+
+pp::ParticleSystem *Editor::root()
+{
+    for (const pp::Effect::Running &r : effect->running())
+    {
+        if (r.root)
+        {
+            return r.system.get();
+        }
+    }
+    return nullptr;
+}
+
+const Preview &Editor::preview_of(const std::string &effect_key)
+{
+    if (effect_key == key)
+    {
+        return preview;
+    }
+    auto found = previews.find(effect_key);
+    if (found == previews.end())
+    {
+        found = previews.emplace(effect_key, load_preview(effect_key)).first;
+    }
+    return found->second;
+}
+
 void Editor::start_motion()
 {
     motion_time = 0;
+    pp::ParticleSystem *s = root();
+    if (!s)
+    {
+        return;
+    }
     pp::Vec3 at;
     pp::Quat facing;
     switch (preview.motion)
     {
     case Preview::Motion::Still:
-        system.teleport({ }, { });
-        system.velocity = { };
+        s->teleport({ }, { });
         break;
     case Preview::Motion::Circle:
         on_circle(preview, 0, at, facing);
-        system.teleport(at, facing);
-        system.set_transform(at, facing);
+        s->teleport(at, facing);
+        s->set_transform(at, facing);
         break;
     case Preview::Motion::Fly:
-        system.teleport({ -preview.distance / 2, preview.height, 0 }, { });
-        system.velocity = { preview.speed, 0, 0 };
+        s->teleport({ -preview.distance / 2, preview.height, 0 }, { });
+        s->velocity = { preview.speed, 0, 0 };
         break;
     }
 }
 
 void Editor::move(float dt)
 {
-    if (system.state() != pp::ParticleSystem::State::Running
-        && system.state() != pp::ParticleSystem::State::Finishing)
+    pp::ParticleSystem *s = root();
+    if (!s
+        || (s->state() != pp::ParticleSystem::State::Running
+            && s->state() != pp::ParticleSystem::State::Finishing))
     {
-        return; // (paused or stopped: the stand-in game waits too)
+        return; // (gone, paused or stopped: the stand-in game waits too)
     }
     motion_time += dt;
     if (preview.motion == Preview::Motion::Circle)
@@ -136,26 +183,34 @@ void Editor::move(float dt)
         pp::Vec3 at;
         pp::Quat facing;
         on_circle(preview, motion_time, at, facing);
-        system.set_transform(at, facing);
+        s->set_transform(at, facing);
     }
     else if (preview.motion == Preview::Motion::Fly)
     {
-        system.velocity = { preview.speed, 0, 0 };
-        if (system.position.x > preview.distance / 2)
+        s->velocity = { preview.speed, 0, 0 };
+        if (s->position.x > preview.distance / 2)
         {
-            system.teleport({ -preview.distance / 2, preview.height, 0 }, { });
+            s->teleport({ -preview.distance / 2, preview.height, 0 }, { });
+        }
+    }
+}
+
+void Editor::fill_meshes(pp::ParticleSystem &s)
+{
+    for (const pp::EmitterDef &e : s.def().emitters)
+    {
+        if (e.shape == pp::Shape::Mesh)
+        {
+            s.set_mesh(e.mesh_slot, mesh);
         }
     }
 }
 
 void Editor::refill_meshes()
 {
-    for (const pp::EmitterDef &e : system.def().emitters)
+    for (const pp::Effect::Running &r : effect->running())
     {
-        if (e.shape == pp::Shape::Mesh)
-        {
-            system.set_mesh(e.mesh_slot, mesh);
-        }
+        fill_meshes(*r.system);
     }
 }
 
@@ -260,14 +315,17 @@ uint64_t Editor::draw(const gp_custom_frame *f)
         gl.Clear(pp::gl::COLOR_BUFFER_BIT | pp::gl::DEPTH_BUFFER_BIT);
         pp::Camera cam = flat ? flat_camera(pan_x, pan_y, zoom, f->width, f->height)
                               : orbit_camera(yaw, pitch, distance, f->width / f->height);
-        renderer->draw(system, cam, [this](const pp::EmitterDef &e) { return texture(e); });
+        for (const pp::Effect::Running &r : effect->running())
+        {
+            renderer->draw(*r.system, cam, [this](const pp::EmitterDef &e) { return texture(e); });
+        }
         out = tex; // gpuic sets back the rest of the state it uses itself
     }
     if (!logged)
     {
         const char *r = std::getenv("GPUIC_RENDERER");
         std::printf("ppedit: renderer=%s first_frame=%.0fms particles=%zu errors=%s\n",
-            r ? r : "gl", (now_s() - start) * 1e3, system.particle_count(),
+            r ? r : "gl", (now_s() - start) * 1e3, effect->particle_count(),
             error.empty() ? "none" : error.c_str());
         std::fflush(stdout);
         logged = true;
@@ -315,7 +373,7 @@ static void view_wheel(void *self, gp_ctx *, const gp_wheel_event *ev, void *)
 Element Editor::render(Ctx)
 {
     static const char *names[] = { "running", "paused", "stopped", "finishing", "ended" };
-    auto               control = [](const char *label, void (pp::ParticleSystem::*fn)())
+    auto               control = [](const char *label, void (pp::Effect::*fn)())
     {
         return div()
             .px(12)
@@ -327,7 +385,11 @@ Element Editor::render(Ctx)
             .on_click(
                 [fn](Editor &self, Ctx cx)
                 {
-                    (self.system.*fn)();
+                    (self.effect.get()->*fn)();
+                    if (fn == &pp::Effect::stop)
+                    {
+                        self.start_motion(); // (the first effect, made again)
+                    }
                     cx.notify(); // the status line, even while paused
                 })
             .child(text(label).text_size(13));
@@ -370,16 +432,43 @@ Element Editor::render(Ctx)
             .child(
                 text(label).text_size(13).when(on, [](Element t) { return t.text_color(BASE); }));
     };
+    // the first running system speaks for the chain; a button for each event its effects know
+    const pp::ParticleSystem *lead
+        = effect->running().empty() ? nullptr : effect->running().front().system.get();
+    std::vector<Element>     event_buttons;
+    std::vector<std::string> events = library.events();
+    for (size_t i = 0; i < events.size(); i++)
+    {
+        event_buttons.push_back(div()
+                .px(12)
+                .py(5)
+                .rounded(6)
+                .bg(SURFACE)
+                .hover_bg(HOVER)
+                .cursor_pointer()
+                .on_click(
+                    [i](Editor &self, Ctx cx)
+                    { // (by index: a handler keeps plain captures, and runs after this frame)
+                        std::vector<std::string> now = self.library.events();
+                        if (i < now.size())
+                        {
+                            self.effect->trigger(now[i]);
+                        }
+                        cx.notify();
+                    })
+                .child(text(gp_fmt("%s!", events[i].c_str())).text_size(13)));
+    }
     auto toolbar
         = div()
               .flex_row()
               .items_center()
               .gap(8)
-              .child(control("Run", &pp::ParticleSystem::run))
-              .child(control("Pause", &pp::ParticleSystem::pause))
-              .child(control("Step", &pp::ParticleSystem::step))
-              .child(control("Stop", &pp::ParticleSystem::stop))
-              .child(control("Finish", &pp::ParticleSystem::finish))
+              .child(control("Run", &pp::Effect::run))
+              .child(control("Pause", &pp::Effect::pause))
+              .child(control("Step", &pp::Effect::step))
+              .child(control("Stop", &pp::Effect::stop))
+              .child(control("Finish", &pp::Effect::finish))
+              .children(event_buttons)
               .child(div().w(12))
               .child(view_button("2D", flat, true))
               .child(view_button("3D", !flat, false))
@@ -388,8 +477,8 @@ Element Editor::render(Ctx)
               .child(motion_button("Circle", Preview::Motion::Circle))
               .child(motion_button("Fly", Preview::Motion::Fly))
               .child(text(gp_fmt("%s   %zu particles   t %.2f s   %.0f fps",
-                              names[static_cast<int>(system.state())], system.particle_count(),
-                              system.time(), fps))
+                              lead ? names[static_cast<int>(lead->state())] : "ended",
+                              effect->particle_count(), lead ? lead->time() : 0.f, fps))
                       .text_size(13)
                       .font_mono()
                       .text_color(SUBTEXT))
@@ -426,7 +515,7 @@ void Editor::tick(Ctx cx, double time)
         fps = fps > 0 ? fps + (1 / dt - fps) * 0.1f : 1 / dt;
     }
     move(dt);
-    system.update(dt);
+    effect->update(dt);
     gp_custom_invalidate(cx.raw()->app, custom);
     cx.notify();
     cx.next_frame([](Editor &self, Ctx cx, double t) { self.tick(cx, t); });
@@ -460,6 +549,10 @@ int main()
             path.text = "";
             path.placeholder = "mesh file (obj, fbx, gltf...)";
             p.mesh_input = gp_text_input_new(app, &path);
+            path.placeholder = "event name";
+            gp_text_input_options event_opts = path;
+            event_opts.text = "hit";
+            p.event_input = gp_text_input_new(app, &event_opts);
             path.placeholder = "texture file (png, jpg, tga...)";
             p.texture_input = gp_text_input_new(app, &path);
             Entity<Panel> panel = app.new_view<Panel>(std::move(p));

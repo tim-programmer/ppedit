@@ -18,9 +18,13 @@ using Rows = std::vector<Element>;
 
 void Panel::changed(Ctx cx)
 {
-    ed->system.apply(ed->def);
-    ed->def = ed->system.def(); // as applied: a value the system clamps shows clamped
-    ed->refill_meshes();        // (an emitter just turned into a mesh shape has none yet)
+    ed->library.put(ed->key, ed->def);
+    ed->effect->apply(ed->key);
+    if (pp::ParticleSystem *root = ed->root())
+    {
+        ed->def = root->def(); // as applied: a value the system clamps shows clamped
+    }
+    ed->refill_meshes(); // (an emitter just turned into a mesh shape has none yet)
     cx.notify();
 }
 
@@ -101,26 +105,53 @@ void Panel::save_effect(Ctx cx, const std::string &file)
     std::filesystem::create_directories(p.parent_path(), made); // (the first save makes the folder)
     std::string err;
     bool ok = pp::save(ed->def, p.string(), err) && save_preview(ed->preview, p.string(), err);
+    std::string k = pp::Library::key(p.string());
+    if (ok && k != ed->key)
+    { // now that file: its key in the library, and the chain from it
+        ed->library.put(k, ed->def);
+        if (ed->key == "(unsaved)")
+        {
+            ed->library.forget(ed->key); // (a file it was before stays: others may link to it)
+        }
+        ed->key = k;
+        ed->restart();
+    }
     show(ok, ok ? "saved " + p.string() : err, cx);
 }
 
 void Panel::load_effect(Ctx cx, const std::string &file)
 {
     std::filesystem::path p = effect_path(*ed, file, false);
-    pp::ParticleSystemDef loaded;
+    pp::Library           library; // the file, and every effect it links to
     std::string           err;
-    bool                  ok = pp::load(p.string(), loaded, err);
+    bool                  ok = library.load(p.string(), err);
     if (ok)
     {
-        ed->system = pp::ParticleSystem(loaded);
-        ed->refill_meshes();
-        ed->def = ed->system.def();
+        ed->library = std::move(library);
+        ed->key = pp::Library::key(p.string());
+        ed->def = *ed->library.find(ed->key);
         ed->preview = load_preview(p.string());
-        ed->start_motion();
+        ed->previews.clear();
+        ed->restart();
         path.clear();
         selected = 0;
     }
     show(ok, ok ? "loaded " + p.string() : err, cx);
+}
+
+void Panel::add_link(Ctx cx, const std::string &file)
+{
+    std::string err;
+    if (!ed->library.load(file, err))
+    {
+        show(false, err, cx);
+        return;
+    }
+    pp::Link l;
+    l.start = file;
+    l.event = "hit"; // (a name to start with, should it become an event link)
+    ed->def.links.push_back(l);
+    changed(cx);
 }
 
 void Panel::import(Ctx cx, const std::string &file)
@@ -684,6 +715,95 @@ Element Panel::render(Ctx)
         rows.push_back(toggle("2D (z = 0)", &def.flat));
     }
 
+    if (path.empty())
+    { // a root effect's links (DESIGN.md, Chains)
+        static const char *const whens[] = { "event", "end", "time" };
+        rows.push_back(heading("Links"));
+        rows.push_back(text("what this effect starts, and when: it starts where this one is")
+                .text_size(12)
+                .text_color(SUBTEXT));
+        for (size_t i = 0; i < def.links.size(); i++)
+        {
+            pp::Link &l = def.links[i];
+            rows.push_back(div()
+                    .flex_row()
+                    .items_center()
+                    .gap(6)
+                    .mt(6)
+                    .child(text(gp_fmt("%zu: %s", i + 1,
+                                    std::filesystem::path(l.start).filename().string().c_str()))
+                            .w(150)
+                            .text_size(13))
+                    .child(small_button("open").on_click(
+                        [i](Panel &self, Ctx cx)
+                        {
+                            if (i < self.ed->def.links.size())
+                            {
+                                self.load_effect(cx, self.ed->def.links[i].start);
+                            }
+                        }))
+                    .child(small_button("remove").on_click(
+                        [i](Panel &self, Ctx cx)
+                        {
+                            auto &links = self.ed->def.links;
+                            if (i < links.size())
+                            {
+                                links.erase(links.begin() + static_cast<ptrdiff_t>(i));
+                                self.changed(cx);
+                            }
+                        })));
+            rows.push_back(choice("when", &l.when, whens));
+            if (l.when == pp::Link::When::Event)
+            {
+                rows.push_back(div()
+                        .flex_row()
+                        .items_center()
+                        .gap(6)
+                        .child(label_cell("event"))
+                        .child(text(l.event.c_str()).text_size(13).font_mono())
+                        .child(small_button("set from field")
+                                .on_click(
+                                    [i](Panel &self, Ctx cx)
+                                    {
+                                        std::string name
+                                            = gp_text_input_text(cx.raw()->app, self.event_input);
+                                        if (i < self.ed->def.links.size() && !name.empty())
+                                        {
+                                            self.ed->def.links[i].event = name;
+                                            self.changed(cx);
+                                        }
+                                    })));
+            }
+            if (l.when == pp::Link::When::Time)
+            {
+                rows.push_back(number("time", &l.time, 0.05f, 0, 1e4f));
+            }
+            vec3(rows, "offset", &l.offset, 5, -1e4f, 1e4f);
+            rows.push_back(number("inherit velocity", &l.inherit, 0.05f, 0, 2));
+            rows.push_back(toggle("finish this", &l.finish));
+        }
+        rows.push_back(div().w(250).child(raw(gp_child_view(event_input))));
+        rows.push_back(small_button("+ link to an effect...")
+                .on_click(
+                    [](Panel &self, Ctx cx)
+                    {
+                        cx.open_file_dialog({ { "Effects", "json" } },
+                            self.dialog_start("effects").c_str(), false,
+                            [](Panel &self, Ctx cx, const FileChoice &c)
+                            {
+                                if (c.error)
+                                {
+                                    self.show(false, c.error, cx);
+                                }
+                                else if (c.count)
+                                {
+                                    self.remember("effects", c.paths[0]);
+                                    self.add_link(cx, c.paths[0]);
+                                }
+                            });
+                    }));
+    }
+
     rows.push_back(heading("Emitters"));
     Element tabs = div().flex_row().flex_wrap().gap(6);
     for (size_t i = 0; i < def.emitters.size(); i++)
@@ -725,8 +845,8 @@ Element Panel::render(Ctx)
                     // Live emitters are matched to the definition by index: after a removal in
                     // the middle, start again rather than run one emitter's particles on another's
                     // settings.
-                    self.ed->system = pp::ParticleSystem(self.ed->def);
-                    self.ed->start_motion();
+                    self.ed->library.put(self.ed->key, self.ed->def);
+                    self.ed->restart();
                 }
                 self.changed(cx);
             }));

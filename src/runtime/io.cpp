@@ -64,6 +64,8 @@ template <class E> struct Name
     E           value;
     const char *name;
 };
+constexpr Name<Link::When> whens[]
+    = { { Link::When::Event, "event" }, { Link::When::End, "end" }, { Link::When::Time, "time" } };
 constexpr Name<Shape> shapes[]
     = { { Shape::Point, "point" }, { Shape::Circle, "circle" }, { Shape::Sphere, "sphere" },
           { Shape::Line, "line" }, { Shape::Box, "box" }, { Shape::Mesh, "mesh" } };
@@ -366,12 +368,55 @@ EmitterDef emitter_from_json(const json &j, int depth)
     return e;
 }
 
+json link_to_json(const Link &l)
+{
+    json j = { { "when", name_of(l.when, whens) }, { "start", l.start } };
+    if (l.when == Link::When::Event)
+    {
+        j["event"] = l.event;
+    }
+    if (l.when == Link::When::Time)
+    {
+        j["time"] = l.time;
+    }
+    j["offset"] = l.offset;
+    j["inherit"] = l.inherit;
+    j["finish"] = l.finish;
+    return j;
+}
+
+Link link_from_json(const json &j)
+{
+    Link l;
+    get(j, "when", l.when, whens);
+    get(j, "event", l.event);
+    get(j, "time", l.time);
+    get(j, "start", l.start);
+    get(j, "offset", l.offset);
+    get(j, "inherit", l.inherit);
+    get(j, "finish", l.finish);
+    if (l.start.empty())
+    {
+        throw std::runtime_error("start: an effect file is needed");
+    }
+    if (l.when == Link::When::Event && l.event.empty())
+    {
+        throw std::runtime_error("event: a name is needed");
+    }
+    return l;
+}
+
 json system_to_json(const ParticleSystemDef &def)
 {
     json emitters = json::array();
     for (const EmitterDef &e : def.emitters)
     {
         emitters.push_back(emitter_to_json(e));
+    }
+    json links = json::array();
+    for (const Link &l : def.links)
+    {
+        links.push_back(link_to_json(l));
     }
     return {
         { "duration", def.duration },
@@ -381,6 +426,7 @@ json system_to_json(const ParticleSystemDef &def)
         { "max_systems", def.max_systems },
         { "flat", def.flat },
         { "emitters", emitters },
+        { "links", links },
     };
 }
 
@@ -397,6 +443,25 @@ ParticleSystemDef system_from_json(const json &j, int depth)
     get(j, "seed", def.seed);
     get(j, "max_systems", def.max_systems);
     get(j, "flat", def.flat);
+    if (j.contains("links") && !j["links"].is_array())
+    {
+        throw std::runtime_error("links: must be an array");
+    }
+    if (j.contains("links"))
+    {
+        for (size_t i = 0; i < j["links"].size(); i++)
+        {
+            try
+            {
+                def.links.push_back(link_from_json(j["links"][i]));
+            }
+            catch (const std::exception &e)
+            {
+                throw std::runtime_error(
+                    "links[" + std::to_string(i) + "]." + std::string(e.what()));
+            }
+        }
+    }
     if (j.contains("emitters") && !j["emitters"].is_array())
     {
         throw std::runtime_error("emitters: must be an array");
@@ -440,9 +505,17 @@ bool from_json(const std::string &text, ParticleSystemDef &out, std::string &err
     }
 }
 
-// `f` on every emitter's texture path, the child systems' too.
+// `f` on every path in a definition: its links' effects, its emitters' textures, the child
+// systems' too.
 template <class F> static void each_texture(ParticleSystemDef &def, F &&f)
 {
+    for (Link &l : def.links)
+    {
+        if (!l.start.empty())
+        {
+            f(l.start);
+        }
+    }
     for (EmitterDef &e : def.emitters)
     {
         if (!e.texture.path.empty())

@@ -13,9 +13,28 @@
 namespace pp
 {
 
+// What starts another effect, and where (DESIGN.md, Chains).
+struct Link
+{
+    enum class When
+    {
+        Event, // the game triggers `event`
+        End,   // this effect ended
+        Time,  // `time` seconds into this effect, once
+    };
+    When        when = When::End;
+    std::string event;
+    float       time = 0;
+    std::string start;          // the effect file; in a file, relative to it
+    Vec3        offset;         // from this effect, in its frame
+    float       inherit = 0;    // of this effect's velocity, the started one takes
+    bool        finish = false; // this effect finishes when the link fires
+};
+
 struct ParticleSystemDef
 {
     std::vector<EmitterDef> emitters;
+    std::vector<Link>       links;        // (a root effect's only)
     float                   duration = 5; // seconds; then it finishes, or starts again if `loop`
     bool                    loop = false;
     float                   prerun = 0; // seconds run before it is first shown (a root only)

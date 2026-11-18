@@ -1,6 +1,6 @@
 # ppedit design
 
-Status: built: steps 1 to 12 of the implementation plan. Known limits are listed at the end.
+Status: built: steps 1 to 13 of the implementation plan. Known limits are listed at the end.
 
 ## Goals
 
@@ -46,6 +46,38 @@ no file, leave paths as they are.)
 - Update it with the frame time; draw it through render.
 
 The game does its own collisions and starts the impact effect (a new instance) where they happen.
+
+## Chains
+
+An effect can start others, so a story is told by several effects in turn rather than one: the
+wand's sparks, then the firebolt, then the impact. An effect file's `links` say what starts what:
+
+```json
+"links": [
+  { "when": "event", "event": "hit", "start": "fire_impact.json", "finish": true },
+  { "when": "end", "start": "smoke.json", "offset": [0, 50, 0] },
+  { "when": "time", "time": 1.2, "start": "embers.json" }
+]
+```
+
+- **event**: the game says it happened (`trigger("hit")`); **end**: the effect ended; **time**: so
+  many seconds into the effect (once).
+- The started effect is another file (relative to this one, as textures are), so effects stay
+  separate and reusable. It starts where its source is (plus `offset`, in the source's frame),
+  turned as it is, with `inherit` (default 0) of its velocity. `finish` finishes the source when
+  the link fires.
+- Links belong to an effect file: every effect running in a chain fires its own. A child
+  system's links (one an emitter spawns) are not used.
+
+**`pp::Library`** loads an effect file and every file it links to, each once, so chains may loop
+(A ends, B starts; B ends, A starts). A file that cannot be loaded fails the load, naming it.
+
+**`pp::Effect`** is a running chain: the systems started so far. `update` runs them, fires time and
+end links, and drops the ended. `trigger(event)` fires that event's links on every running system
+that has one. `find(name)` is the running system started from that file (its name without
+`.json`), for the game to move or aim; `on_start` tells the game about each system a link starts
+(to aim the firebolt, fill a mesh slot). The running systems are capped (`max_systems`), so a loop
+cannot run away. A plain `ParticleSystem` is unchanged, for a game that needs no chains.
 
 ## Model
 
@@ -325,6 +357,14 @@ next starts. The C prototype stays runnable until step 6 replaces it, then it is
     exported as OBJ. They needed two emitter settings: `offset` (sparks at the hit point) and
     `inherit` (a trail takes none of the system's velocity). Tests: every example loads and runs,
     its particles finite and present.
+
+13. **Chains** (see Chains): links in the file format (paths relative, as textures), `Library`
+    and `Effect` in the runtime. The editor opens a chain (the opened file and all it links to),
+    plays it (a toolbar button for each event name in it; end and time links fire by themselves),
+    edits the opened file's links in a Links section, and can open a linked file. Preview motion
+    moves the opened effect as before; a linked one set to Fly takes its speed, without coming
+    back. The fireball examples become one chain: `wand_sparks` -(cast)-> `firebolt` -(hit)->
+    `fire_impact`. Tests: each trigger, offset, inherit, finish, a loop, the cap, a missing file.
 
 Not planned: Vulkan, other camera axes, batched `apply`, ribbon trails. Each waits for a need.
 

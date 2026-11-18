@@ -1,5 +1,6 @@
 // The particle runtime, without a window.
 #include "collection.hpp"
+#include "effect.hpp"
 #include "emitter.hpp"
 #include "fixed_step.hpp"
 #include "io.hpp"
@@ -970,6 +971,18 @@ static pp::ParticleSystemDef everything()
     e.facing = pp::Facing::Velocity;
     s.max_systems = 77;
     s.flat = true;
+    pp::Link hit;
+    hit.when = pp::Link::When::Event;
+    hit.event = "hit";
+    hit.start = "impact.json";
+    hit.offset = { 0, 5, 0 };
+    hit.inherit = 0.5f;
+    hit.finish = true;
+    pp::Link later;
+    later.when = pp::Link::When::Time;
+    later.time = 1.5f;
+    later.start = "embers.json";
+    s.links = { hit, later };
     pp::EmitterDef spark;
     spark.child_system = { pp::ParticleSystemDef { } };
     spark.child_system[0].duration = 0.5f;
@@ -1041,6 +1054,11 @@ static void test_json(const std::string &dir)
     };
     CHECK(same_file(back.emitters[0].texture.path, everything().emitters[0].texture.path));
     back.emitters[0].texture.path = everything().emitters[0].texture.path;
+    for (size_t i = 0; i < back.links.size(); i++) // (so are the links' effects)
+    {
+        CHECK(same_file(back.links[i].start, everything().links[i].start));
+        back.links[i].start = everything().links[i].start;
+    }
     CHECK(pp::to_json(back) == text);
     CHECK(!pp::load(dir + "/missing.json", back, error)
         && error.find("missing.json") != std::string::npos);
@@ -1181,8 +1199,129 @@ static void test_examples(const std::string &dir)
     CHECK(effects >= 4);
 }
 
+// Writes a small effect file: one emitter of long-lived particles, its duration and links.
+static void write_effect(const std::filesystem::path &file, float duration, bool loop,
+    const std::vector<pp::Link> &links)
+{
+    pp::ParticleSystemDef def = one_emitter(20, 100, duration);
+    def.loop = loop;
+    def.emitters[0].life = { 0.2f, 0.2f };
+    def.links = links;
+    std::string error;
+    CHECK(pp::save(def, file.string(), error));
+}
+
+static pp::Link link_to(pp::Link::When when, const std::string &start)
+{
+    pp::Link l;
+    l.when = when;
+    l.start = start;
+    return l;
+}
+
+static void test_chains(const std::string &dir)
+{
+    namespace fs = std::filesystem;
+    using When = pp::Link::When;
+    fs::path root = fs::absolute(fs::path(dir) / "chains").lexically_normal();
+    fs::remove_all(root);
+    fs::create_directories(root / "sub");
+
+    // a -(end)-> sub/b, offset up; a -(time 0.3)-> c; a -(event hit, finish)-> d, half the speed
+    pp::Link end = link_to(When::End, (root / "sub" / "b.json").string());
+    end.offset = { 0, 10, 0 };
+    pp::Link at = link_to(When::Time, (root / "c.json").string());
+    at.time = 0.3f;
+    pp::Link hit = link_to(When::Event, (root / "d.json").string());
+    hit.event = "hit";
+    hit.finish = true;
+    hit.inherit = 0.5f;
+    write_effect(root / "a.json", 0.5f, false, { end, at, hit });
+    write_effect(root / "sub" / "b.json", 10, true, { });
+    write_effect(root / "c.json", 10, true, { });
+    write_effect(root / "d.json", 10, true, { });
+
+    // saved relative to the file, as textures are
+    std::ifstream     in(root / "a.json");
+    std::stringstream text;
+    text << in.rdbuf();
+    CHECK(text.str().find(R"("start": "sub/b.json")") != std::string::npos);
+
+    pp::Library lib;
+    std::string error;
+    CHECK(lib.load((root / "a.json").string(), error));
+    CHECK(lib.find(pp::Library::key((root / "sub" / "b.json").string())) != nullptr);
+
+    std::vector<std::string> started;
+    pp::Effect               fx(lib, pp::Library::key((root / "a.json").string()),
+        [&](pp::Effect::Running &r) { started.push_back(r.name); });
+    CHECK(started == std::vector<std::string> { "a" });
+    fx.find("a")->velocity = { 100, 0, 0 };
+    for (int i = 0; i < 8; i++) // 0.4 s: the time link has fired, once
+    {
+        fx.update(pp::FixedStep::dt);
+    }
+    CHECK(started == (std::vector<std::string> { "a", "c" }));
+    pp::Vec3 a_at = fx.find("a")->position;
+    fx.trigger("hit"); // d starts where a is, at half its speed; a finishes
+    CHECK(fx.find("d") && near(fx.find("d")->position, a_at)
+        && near(fx.find("d")->velocity, { 50, 0, 0 }));
+    CHECK(fx.find("a")->state() == pp::ParticleSystem::State::Finishing);
+    for (int i = 0; i < 20; i++) // a's particles die out: it ends, and b starts above where it was
+    {
+        fx.update(pp::FixedStep::dt);
+    }
+    CHECK(!fx.find("a") && fx.find("b"));
+    CHECK(fx.find("b") && fx.find("b")->position.y == 10);
+    CHECK(started == (std::vector<std::string> { "a", "c", "d", "b" }));
+
+    // stop starts again from the first, stopped
+    fx.stop();
+    CHECK(fx.running().size() == 1 && fx.find("a")
+        && fx.find("a")->state() == pp::ParticleSystem::State::Stopped);
+
+    // a loop (ping -(end)-> pong -(end)-> ping) loads, and runs without piling up
+    write_effect(
+        root / "ping.json", 0.2f, false, { link_to(When::End, (root / "pong.json").string()) });
+    write_effect(
+        root / "pong.json", 0.2f, false, { link_to(When::End, (root / "ping.json").string()) });
+    pp::Library loop;
+    CHECK(loop.load((root / "ping.json").string(), error));
+    pp::Effect pingpong(loop, pp::Library::key((root / "ping.json").string()));
+    size_t     most = 0;
+    for (int i = 0; i < 200; i++) // 10 s: several turns each
+    {
+        pingpong.update(pp::FixedStep::dt);
+        most = std::max(most, pingpong.running().size());
+    }
+    CHECK(most <= 2 && pingpong.running().size() == 1);
+
+    // the running systems are capped
+    pp::Effect many(lib, pp::Library::key((root / "a.json").string()));
+    many.max_systems = 5;
+    for (int i = 0; i < 20; i++)
+    {
+        many.trigger("hit");
+    }
+    CHECK(many.running().size() == 5);
+
+    // a missing link fails the load, naming both files
+    write_effect(
+        root / "broken.json", 1, false, { link_to(When::End, (root / "nowhere.json").string()) });
+    pp::Library broken;
+    CHECK(!broken.load((root / "broken.json").string(), error));
+    CHECK(error.find("broken.json") != std::string::npos
+        && error.find("nowhere.json") != std::string::npos);
+    // and leaves nothing half-loaded: once the missing file exists, loading again finds it
+    CHECK(!broken.find(pp::Library::key((root / "broken.json").string())));
+    write_effect(root / "nowhere.json", 1, false, { });
+    CHECK(broken.load((root / "broken.json").string(), error));
+    CHECK(broken.find(pp::Library::key((root / "nowhere.json").string())));
+}
+
 int main(int argc, char **argv)
 {
+    test_chains(argc > 1 ? argv[1] : ".");
     if (argc > 2)
     {
         test_examples(argv[2]);
