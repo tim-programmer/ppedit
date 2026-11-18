@@ -225,6 +225,43 @@ uint64_t Editor::draw(const gp_custom_frame *f)
     return out;
 }
 
+// The viewport's pointer: in 3D dragging orbits, in 2D it pans; the wheel zooms. `self` is the
+// Editor, the view that built the element.
+static void view_press(void *self, gp_ctx *, const gp_mouse_event *ev, void *)
+{
+    static_cast<Editor *>(self)->last = ev->position;
+}
+
+static void view_drag(void *self, gp_ctx *, const gp_mouse_event *ev, void *)
+{
+    Editor &ed = *static_cast<Editor *>(self);
+    float   dx = ev->position.x - ed.last.x, dy = ev->position.y - ed.last.y;
+    if (ed.flat)
+    { // pan: the scene follows the pointer
+        ed.pan_x -= dx / ed.zoom;
+        ed.pan_y += dy / ed.zoom;
+    }
+    else
+    { // orbit
+        ed.yaw += dx * 0.01f;
+        ed.pitch = std::fmin(1.5f, std::fmax(-1.5f, ed.pitch + dy * 0.01f));
+    }
+    ed.last = ev->position;
+}
+
+static void view_wheel(void *self, gp_ctx *, const gp_wheel_event *ev, void *)
+{
+    Editor &ed = *static_cast<Editor *>(self);
+    if (ed.flat)
+    {
+        ed.zoom = std::fmin(50.f, std::fmax(0.02f, ed.zoom * std::exp(-ev->dy * 0.002f)));
+    }
+    else
+    {
+        ed.distance = std::fmin(10000.f, std::fmax(50.f, ed.distance * std::exp(ev->dy * 0.002f)));
+    }
+}
+
 Element Editor::render(Ctx)
 {
     static const char *names[] = { "running", "paused", "stopped", "finishing", "ended" };
@@ -286,40 +323,9 @@ Element Editor::render(Ctx)
               .child(texture_error.empty()
                       ? nullptr
                       : text(texture_error.c_str()).text_size(13).text_color(RED));
-    auto viewport
-        = raw(gp_custom_el(custom, gp_flex_1(), gp_rounded(8)))
-              .on_mouse_down(
-                  [](Editor &self, const gp_mouse_event &ev) { self.last = ev.position; })
-              .on_drag(
-                  [](Editor &self, const gp_mouse_event &ev)
-                  {
-                      float dx = ev.position.x - self.last.x, dy = ev.position.y - self.last.y;
-                      if (self.flat)
-                      { // pan: the scene follows the pointer
-                          self.pan_x -= dx / self.zoom;
-                          self.pan_y += dy / self.zoom;
-                      }
-                      else
-                      { // orbit
-                          self.yaw += dx * 0.01f;
-                          self.pitch = std::fmin(1.5f, std::fmax(-1.5f, self.pitch + dy * 0.01f));
-                      }
-                      self.last = ev.position;
-                  })
-              .on_wheel(
-                  [](Editor &self, const gp_wheel_event &ev)
-                  {
-                      if (self.flat)
-                      {
-                          self.zoom = std::fmin(
-                              50.f, std::fmax(0.02f, self.zoom * std::exp(-ev.dy * 0.002f)));
-                      }
-                      else
-                      {
-                          self.distance = std::fmin(
-                              10000.f, std::fmax(50.f, self.distance * std::exp(ev.dy * 0.002f)));
-                      }
-                  });
+    // (handlers go into gp_custom_el itself: raw() takes no modifiers after it)
+    auto viewport = raw(gp_custom_el(custom, gp_flex_1(), gp_rounded(8),
+        gp_on_mouse_down(view_press), gp_on_drag(view_drag), gp_on_wheel(view_wheel)));
     return div()
         .size_full()
         .flex_row()
