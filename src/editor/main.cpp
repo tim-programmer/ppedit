@@ -2,8 +2,6 @@
 // drawn by the GL renderer into a gp_custom viewport.
 #include "editor.hpp"
 
-#include "image_load.h"
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -138,11 +136,10 @@ unsigned Editor::texture(const pp::EmitterDef &e)
     {
         return found->second;
     }
-    unsigned    name = 0;
-    int         w = 0, h = 0;
-    const char *why = "";
+    unsigned name = 0;
+    int      w = 0, h = 0;
     // (rows top first, as the renderer's atlas UVs expect; straight alpha, as its shader takes)
-    unsigned char *px = image_load_rgba(path.c_str(), &w, &h, &why);
+    uint8_t *px = gp_image_decode_file(path.c_str(), &w, &h);
     if (px)
     {
         gl.GenTextures(1, &name);
@@ -153,12 +150,12 @@ unsigned Editor::texture(const pp::EmitterDef &e)
         gl.TexParameteri(pp::gl::TEXTURE_2D, pp::gl::TEXTURE_MAG_FILTER, pp::gl::LINEAR);
         gl.TexParameteri(pp::gl::TEXTURE_2D, pp::gl::TEXTURE_WRAP_S, pp::gl::CLAMP_TO_EDGE);
         gl.TexParameteri(pp::gl::TEXTURE_2D, pp::gl::TEXTURE_WRAP_T, pp::gl::CLAMP_TO_EDGE);
-        image_free(px);
+        std::free(px);
         texture_error.clear();
     }
     else
     {
-        texture_error = path + ": " + why;
+        texture_error = path + ": cannot be read or decoded";
         std::fprintf(stderr, "ppedit: error: %s\n", texture_error.c_str());
     }
     textures[path] = name;
@@ -203,11 +200,8 @@ uint64_t Editor::draw(const gp_custom_frame *f)
         }
         gl.BindFramebuffer(pp::gl::FRAMEBUFFER, fbo);
         gl.Viewport(0, 0, tw, th);
-        float clear[4];
-        gl.GetFloatv(pp::gl::COLOR_CLEAR_VALUE, clear); // not among what gpuic sets back
-        gl.ClearColor(0.067f, 0.067f, 0.106f, 1);
+        gl.ClearColor(0.067f, 0.067f, 0.106f, 1); // (gpuic sets the clear color back itself)
         gl.Clear(pp::gl::COLOR_BUFFER_BIT | pp::gl::DEPTH_BUFFER_BIT);
-        gl.ClearColor(clear[0], clear[1], clear[2], clear[3]);
         pp::Camera cam = flat ? flat_camera(pan_x, pan_y, zoom, f->width, f->height)
                               : orbit_camera(yaw, pitch, distance, f->width / f->height);
         renderer->draw(system, cam, [this](const pp::EmitterDef &e) { return texture(e); });
@@ -324,8 +318,12 @@ Element Editor::render(Ctx)
                       ? nullptr
                       : text(texture_error.c_str()).text_size(13).text_color(RED));
     // (handlers go into gp_custom_el itself: raw() takes no modifiers after it)
-    auto viewport = raw(gp_custom_el(custom, gp_flex_1(), gp_rounded(8),
-        gp_on_mouse_down(view_press), gp_on_drag(view_drag), gp_on_wheel(view_wheel)));
+    auto viewport = gpuic::custom(custom)
+                        .flex_1()
+                        .rounded(8)
+                        .on_mouse_down(view_press)
+                        .on_drag(view_drag)
+                        .on_wheel(view_wheel);
     return div()
         .size_full()
         .flex_row()

@@ -14,7 +14,7 @@ Status: built: steps 1 to 8 of the implementation plan. Known limits are listed 
 |---------|----------|------------|
 | runtime | definitions, instances, simulation, JSON file format | the C++ standard library, nlohmann/json (only inside the loader's `.cpp`, for compile times) |
 | render  | GPU drawing of running systems (plain OpenGL 3.3) into the caller's framebuffer | runtime |
-| editor  | the ppedit UI, mesh import; shows the viewport in a `gp_custom` | runtime, render, gpuic, assimp, stb_image (all through FetchContent) |
+| editor  | the ppedit UI, mesh import; shows the viewport in a `gp_custom` | runtime, render, gpuic (its image decoding too), assimp (all through FetchContent) |
 
 A game takes runtime, and render if it draws with GL.
 

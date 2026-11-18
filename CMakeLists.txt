@@ -10,30 +10,29 @@ endif()
 
 # Every dependency comes through FetchContent, pinned, never from the system (CLAUDE.md).
 include(FetchContent)
-set(GPUIC_DEPENDENCIES FETCH) # gpuic's SDL3, FreeType, HarfBuzz and FriBidi: always downloaded
+set(GPUIC_DEPENDENCIES FETCH) # gpuic downloads everything it uses (its default, said anyway)
 set(GPUIC_FONTCONFIG OFF)     # (system only: gpuic picks fonts itself without it)
-set(FT_DISABLE_PNG ON)        # FreeType's libpng (and zlib) are system only: no color emoji
-set(SDL_FRIBIDI OFF)          # SDL would load the system's FriBidi at run time
 FetchContent_Declare(gpuic
   GIT_REPOSITORY https://github.com/tim-programmer/gpuic.git
-  GIT_TAG a28664b656f85b1a245b8fc4d9c2c97490a2cccd)
+  GIT_TAG ff6023cc3cab75938ad3b0bd177aa1c0d7d36675)
 FetchContent_MakeAvailable(gpuic)
 FetchContent_Declare(json
   URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
   URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d)
 FetchContent_MakeAvailable(json)
-# stb has no CMake build: only its headers are used.
-FetchContent_Declare(stb
-  GIT_REPOSITORY https://github.com/nothings/stb.git
-  GIT_TAG 9600522de53973336fa033a289858a4354cbb04c)
-FetchContent_MakeAvailable(stb)
-# assimp 6.0.6, the editor's mesh import: only the importers it needs, its own zlib, no exporters.
+# assimp 6.0.6, the editor's mesh import: only the importers it needs, no exporters.
 set(BUILD_SHARED_LIBS OFF)
 set(ASSIMP_BUILD_TESTS OFF)
 set(ASSIMP_BUILD_ASSIMP_TOOLS OFF)
 set(ASSIMP_INSTALL OFF)
 set(ASSIMP_NO_EXPORT ON)
-set(ASSIMP_BUILD_ZLIB ON)
+# One zlib for everything: gpuic's download (it answers find_package(ZLIB)). assimp's own copy
+# would clash with it, and assimp reads these two variables, which a package config leaves unset.
+set(ASSIMP_BUILD_ZLIB OFF)
+set(ASSIMP_BUILD_MINIZIP ON) # (its own unzip code, not the system's minizip)
+FetchContent_GetProperties(ZLIB)
+set(ZLIB_LIBRARIES ZLIB::ZLIB)
+set(ZLIB_INCLUDE_DIR ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
 set(ASSIMP_WARNINGS_AS_ERRORS OFF)
 set(ASSIMP_BUILD_ALL_IMPORTERS_BY_DEFAULT OFF)
 set(ASSIMP_BUILD_OBJ_IMPORTER ON)
@@ -55,18 +54,8 @@ add_library(pprender STATIC src/render/renderer.cpp)
 target_include_directories(pprender PUBLIC src/render)
 target_link_libraries(pprender PUBLIC ppruntime)
 
-# stb_image: the editor's texture loading, kept static inside image_load.c (gpuic links its own
-# copy). Built on its own, without our warnings.
-add_library(image_load STATIC src/editor/image_load.c)
-target_include_directories(image_load SYSTEM PRIVATE ${stb_SOURCE_DIR})
-target_include_directories(image_load PUBLIC src/editor)
-find_library(MATH_LIB m) # (stb_image's pow and ldexp, where they are not in the C library)
-if(MATH_LIB)
-  target_link_libraries(image_load PRIVATE ${MATH_LIB})
-endif()
-
 add_executable(ppedit src/editor/main.cpp src/editor/panel.cpp src/editor/mesh_import.cpp)
-target_link_libraries(ppedit PRIVATE pprender gpuic::gpuic image_load assimp)
+target_link_libraries(ppedit PRIVATE pprender gpuic::gpuic assimp)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(ppruntime PRIVATE -Wall -Wextra)

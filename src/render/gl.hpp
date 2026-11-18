@@ -43,7 +43,6 @@ enum : unsigned
     TEXTURE_WRAP_T = 0x2803,
     LINEAR = 0x2601,
     CLAMP_TO_EDGE = 0x812F,
-    COLOR_CLEAR_VALUE = 0x0C22,
 };
 
 #define PP_GL_FUNCS(X)                                                                             \
@@ -95,7 +94,6 @@ enum : unsigned
     X(void, DeleteRenderbuffers, int, const unsigned *)                                            \
     X(void, Viewport, int, int, int, int)                                                          \
     X(void, ClearColor, float, float, float, float)                                                \
-    X(void, GetFloatv, unsigned, float *)                                                          \
     X(void, Clear, unsigned)                                                                       \
     X(void, Enable, unsigned)                                                                      \
     X(void, Disable, unsigned)                                                                     \
