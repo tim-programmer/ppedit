@@ -81,7 +81,7 @@ public:
 
     void run();
     void pause();
-    void step(); // one fixed update, while paused
+    void step(); // one fixed update, while paused (or stopped: started again, paused)
     void stop();
     void finish();
 

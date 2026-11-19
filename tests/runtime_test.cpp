@@ -1002,6 +1002,10 @@ static void test_system_controls()
     CHECK(s.particle_count() == 60);
     s.stop();
     CHECK(s.state() == State::Stopped && s.particle_count() == 0 && s.time() == 0);
+    s.step(); // a step on a stopped system starts it again, paused, one update in
+    CHECK(
+        s.state() == State::Paused && near(s.time(), pp::FixedStep::dt) && s.particle_count() == 5);
+    s.stop();
     run(s, 1);
     CHECK(s.particle_count() == 0);
     s.run();

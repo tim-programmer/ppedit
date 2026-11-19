@@ -219,6 +219,11 @@ void ParticleSystem::pause()
 
 void ParticleSystem::step()
 {
+    if (state_ == State::Stopped)
+    { // (from stopped: started again, paused at its start, then the one update)
+        state_ = State::Paused;
+        restart();
+    }
     if (state_ == State::Paused)
     {
         integrate(*this, FixedStep::dt);

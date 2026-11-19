@@ -402,11 +402,20 @@ Element Editor::render(Ctx)
             .on_click(
                 [fn](Editor &self, Ctx cx)
                 {
+                    // (Step only steps a paused or stopped effect: the slider follows only then)
+                    const auto &run = self.effect->running();
+                    bool        steps = fn == &pp::Effect::step && !run.empty()
+                        && (run.front().system->state() == pp::ParticleSystem::State::Paused
+                            || run.front().system->state() == pp::ParticleSystem::State::Stopped);
                     (self.effect.get()->*fn)();
                     if (fn == &pp::Effect::stop)
                     {
                         self.start_motion(); // (the first effect, made again)
                         self.play_time = 0;
+                    }
+                    if (steps)
+                    {
+                        self.play_time += pp::FixedStep::dt;
                     }
                     cx.notify(); // the status line, even while paused
                 })

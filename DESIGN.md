@@ -217,7 +217,7 @@ order.
   alternative, drawing between the last two updates, needs the previous state kept and adds
   50 ms of lag.
 - Controls on a system: **run**; **pause** (freeze, keep everything); **step** (one update while
-  paused); **stop** (clear all particles, time back to 0); **finish** (no new spawns; live
+  paused; on a stopped system, it starts again paused and takes that one update); **stop** (clear all particles, time back to 0); **finish** (no new spawns; live
   particles die out, then the system ends).
 - **Pre-run:** a system can run for N ms (in fixed updates) before it is first shown, so it starts
   primed instead of empty.
