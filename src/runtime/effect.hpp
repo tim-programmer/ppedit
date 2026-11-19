@@ -35,7 +35,8 @@ public:
     void update(float frame_dt);
     void trigger(const std::string &event); // fires that event's links on every running system
 
-    // The controls, on every running system. stop starts again from the first effect, stopped.
+    // The controls, on every running system. stop starts again from the first effect, stopped;
+    // run and step on a chain that has ended start it again (step: paused, one update in).
     void run();
     void pause();
     void step();
@@ -65,6 +66,7 @@ public:
 private:
     void start(const std::string &key, Vec3 at, Quat facing, Vec3 velocity, bool root,
         bool replay = false);
+    void start_again();
     void fire(const Link &link, size_t from); // starts what `link` starts, from running_[from]
 
     const Library       *library_;

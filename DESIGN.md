@@ -216,8 +216,9 @@ order.
   sudden change (a particle dying, a sharp attraction kick) can show a small jump. Accepted: the
   alternative, drawing between the last two updates, needs the previous state kept and adds
   50 ms of lag.
-- Controls on a system: **run**; **pause** (freeze, keep everything); **step** (one update while
-  paused; on a stopped system, it starts again paused and takes that one update); **stop** (clear all particles, time back to 0); **finish** (no new spawns; live
+- Controls on a system: **run** (on an ended system, it plays again from the start); **pause**
+  (freeze, keep everything); **step** (one update while paused; on a stopped or ended system, it
+  starts again paused and takes that one update); **stop** (clear all particles, time back to 0); **finish** (no new spawns; live
   particles die out, then the system ends).
 - **Pre-run:** a system can run for N ms (in fixed updates) before it is first shown, so it starts
   primed instead of empty.
@@ -407,6 +408,10 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
     for exact values. Stops stay in order. Checked with a probe
     through simulated mouse input (step 10's way), the editor having no test suite: dragging a
     stop changes the definition, undo (step 14) takes it back.
+    A color picker opens on a click on a color row's swatch or a color stop (a click that did not
+    drag; on a stop, once the double-click interval has passed, as a double click removes it): a saturation and value square over the hue, a hue bar, an alpha bar. Each drag in it is
+    one undo step; it closes on Done, a press outside it, or any other change to the definition
+    (the color it edits may be gone).
 17. **Seek and seed lock.** A system and a chain can jump to a time (`seek(t)`: start again and run
     fixed updates to it, as pre-run does) and replay exactly (the seed kept, not advanced). A seek
     always replays from the seeds; the lock decides what stop and run do (off by default in the

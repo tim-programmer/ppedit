@@ -18,8 +18,16 @@ static const Color TEXTC = rgb(0xcdd6f4);
 
 using Rows = std::vector<Element>;
 
+// The definition generation the panel is being built from (Panel::render sets it).
+static uint64_t built_generation = 0;
+
 void Panel::changed(Ctx cx)
 {
+    edits++;
+    if (!picker_edit)
+    {
+        picking = nullptr; // (another change may have taken the color away)
+    }
     apply(cx);
     std::string now = pp::to_json(ed->def);
     if (now == committed)
@@ -97,7 +105,10 @@ void Panel::apply(Ctx cx)
     ed->effect->apply(ed->key);
     if (pp::ParticleSystem *root = ed->root())
     {
-        ed->def = root->def(); // as applied: a value the system clamps shows clamped
+        // as applied: the values the system clamps show clamped. Only those two: the whole
+        // definition copied would move the color the picker points at.
+        ed->def.duration = root->def().duration;
+        ed->def.prerun = root->def().prerun;
     }
     ed->refill_meshes(); // (an emitter just turned into a mesh shape has none yet)
     cx.notify();
@@ -421,7 +432,20 @@ static void color(Rows &rows, const char *label, pp::Color *c)
             .items_center()
             .gap(6)
             .child(label_cell(label))
-            .child(div().w(14).h(14).rounded(3).bg(gp_color { c->r, c->g, c->b, 1 })));
+            .child(div()
+                    .w(14)
+                    .h(14)
+                    .rounded(3)
+                    .bg(gp_color { c->r, c->g, c->b, 1 })
+                    .cursor_pointer()
+                    .on_click(
+                        [c, built = built_generation](Panel &self, Ctx cx, const gp_mouse_event &ev)
+                        {
+                            if (built == self.generation) // (not a definition undone since)
+                            {
+                                self.open_picker(cx, c, ev.position);
+                            }
+                        })));
     rows.push_back(number(gp_fmt("%s r", label), &c->r, 0.05f, 0, 1));
     rows.push_back(number(gp_fmt("%s g", label), &c->g, 0.05f, 0, 1));
     rows.push_back(number(gp_fmt("%s b", label), &c->b, 0.05f, 0, 1));
@@ -462,6 +486,7 @@ static void press_stop(Panel &self, Ctx cx, const gp_mouse_event &ev, pp::Ramp<T
     self.scrubbing = true;
     self.scrub_stepped = false;
     self.drag_generation = self.generation;
+    self.drag_moved = false;
 }
 
 // Moves stop i along, held between its neighbours so the stops stay in order.
@@ -657,11 +682,40 @@ static void curve_editor(Rows &rows, pp::Ramp<pp::Color> *r, float span)
                     {
                         if (self.drag_generation == self.generation && i < r->stops.size())
                         {
+                            // (a drag is a move beyond a few px from the press: a release may come
+                            // as a drag event too)
+                            self.drag_moved = self.drag_moved
+                                || std::fabs(ev.position.x - self.drag_from.x) > 2
+                                || std::fabs(ev.position.y - self.drag_from.y) > 2;
                             drag_stop_at(self, ev, r, i, span);
                             self.changed(cx);
                         }
                     })
-                .on_mouse_up([](Panel &self) { self.scrubbing = false; }));
+                // A release without a drag is a click (a pressed element gets its release here,
+                // not as a click): the picker opens once a double click can no longer come (it
+                // removes the stop), and only if nothing changed meanwhile, so `r` still points
+                // at it.
+                .on_mouse_up(
+                    [r, i, built = built_generation](Panel &self, Ctx cx, const gp_mouse_event &ev)
+                    {
+                        self.scrubbing = false;
+                        if (built != self.generation || self.drag_moved || ev.click_count != 1
+                            || i >= r->stops.size())
+                        {
+                            return;
+                        }
+                        uint64_t edits = self.edits;
+                        gp_point at = ev.position;
+                        cx.after(0.35,
+                            [r, i, built, edits, at](Panel &self, Ctx cx)
+                            {
+                                if (built == self.generation && edits == self.edits
+                                    && i < r->stops.size())
+                                {
+                                    self.open_picker(cx, &r->stops[i].value, at);
+                                }
+                            });
+                    }));
     }
     rows.push_back(std::move(handles));
 
@@ -983,8 +1037,204 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e)
             .child(add("+ collide", 12)));
 }
 
+// ---- the color picker -----------------------------------------------------------------------
+
+static void rgb_to_hsv(const pp::Color &c, float &h, float &s, float &v)
+{
+    float mx = std::max({ c.r, c.g, c.b }), mn = std::min({ c.r, c.g, c.b }), d = mx - mn;
+    v = mx;
+    s = mx > 0 ? d / mx : 0;
+    if (d <= 0)
+    {
+        return; // (grey: h as it was)
+    }
+    float hh = mx == c.r ? (c.g - c.b) / d : mx == c.g ? 2 + (c.b - c.r) / d : 4 + (c.r - c.g) / d;
+    h = std::fmod(hh / 6 + 1, 1.f);
+}
+
+static gp_color hsv_to_rgb(float h, float s, float v, float a = 1)
+{
+    float r = std::clamp(std::fabs(h * 6 - 3) - 1, 0.f, 1.f);
+    float g = std::clamp(2 - std::fabs(h * 6 - 2), 0.f, 1.f);
+    float b = std::clamp(2 - std::fabs(h * 6 - 4), 0.f, 1.f);
+    return { v * (1 - s + s * r), v * (1 - s + s * g), v * (1 - s + s * b), a };
+}
+
+void Panel::open_picker(Ctx cx, pp::Color *c, gp_point at)
+{
+    picking = c;
+    picking_generation = generation;
+    picking_at = at;
+    rgb_to_hsv(*c, pick_h, pick_s, pick_v);
+    cx.notify();
+}
+
+void Panel::set_picked(Ctx cx)
+{
+    if (!picking || picking_generation != generation)
+    {
+        return;
+    }
+    gp_color rgb = hsv_to_rgb(pick_h, pick_s, pick_v);
+    picking->r = rgb.r;
+    picking->g = rgb.g;
+    picking->b = rgb.b;
+    picker_edit = true; // (its own change: it stays open)
+    changed(cx);
+    picker_edit = false;
+}
+
+static gp_node *gradient(float angle, std::initializer_list<gp_color_stop> stops)
+{
+    auto *g = static_cast<gp_color_stop *>(gp_frame_alloc(stops.size() * sizeof(gp_color_stop)));
+    std::copy(stops.begin(), stops.end(), g);
+    return gp_bg_linear_gradient(angle, g, static_cast<int>(stops.size()));
+}
+
+static gp_node *fill(float w, float h, gp_node *bg)
+{
+    return gp_div(gp_absolute(), gp_left(0), gp_top(0), gp_w(w), gp_h(h), gp_rounded(4), bg);
+}
+
+// A press on a picker area: its drag is one undo step, as a scrub is.
+static void picker_press(Panel &self)
+{
+    self.scrubbing = true;
+    self.scrub_stepped = false;
+}
+
+Element Panel::picker()
+{
+    constexpr float SW = 200, SH = 140, BH = 14;
+    pp::Color      &c = *picking;
+    auto            ring = [](float x, float y)
+    {
+        return div()
+            .absolute()
+            .left(x - 6)
+            .top(y - 6)
+            .w(12)
+            .h(12)
+            .rounded_full()
+            .border_2()
+            .border_color(TEXTC);
+    };
+    auto sv = [](Panel &self, Ctx cx, const gp_mouse_event &ev)
+    {
+        self.pick_s = std::clamp(ev.local.x / SW, 0.f, 1.f);
+        self.pick_v = 1 - std::clamp(ev.local.y / SH, 0.f, 1.f);
+        self.set_picked(cx);
+    };
+    auto hue_at = [](Panel &self, Ctx cx, const gp_mouse_event &ev)
+    {
+        self.pick_h = std::clamp(ev.local.x / SW, 0.f, 0.9999f);
+        self.set_picked(cx);
+    };
+    auto alpha_at = [](Panel &self, Ctx cx, const gp_mouse_event &ev)
+    {
+        if (self.picking && self.picking_generation == self.generation)
+        {
+            self.picking->a = std::clamp(ev.local.x / SW, 0.f, 1.f);
+            self.picker_edit = true;
+            self.changed(cx);
+            self.picker_edit = false;
+        }
+    };
+    gp_color white0 { 1, 1, 1, 0 }, white1 { 1, 1, 1, 1 }, black0 { 0, 0, 0, 0 },
+        black1 { 0, 0, 0, 1 };
+    gp_color      solid { c.r, c.g, c.b, 1 }, clear { c.r, c.g, c.b, 0 };
+    gp_color_stop hues[7];
+    for (int k = 0; k < 7; k++)
+    {
+        hues[k] = { hsv_to_rgb(static_cast<float>(k % 6) / 6, 1, 1), static_cast<float>(k) / 6 };
+    }
+    auto *hue_stops = static_cast<gp_color_stop *>(gp_frame_alloc(sizeof hues));
+    std::copy(hues, hues + 7, hue_stops);
+    float x = std::clamp(picking_at.x - 12 + 14, 0.f, 400.f - 232);
+    float y = std::clamp(picking_at.y - 12 - 20, 0.f, 420.f);
+    return div()
+        .absolute()
+        .left(x)
+        .top(y)
+        .w(232)
+        .p(16)
+        .flex_col()
+        .gap(10)
+        .rounded(8)
+        .bg(BASE)
+        .border_1()
+        .border_color(HOVER)
+        .shadow_lg()
+        .on_mouse_down([](Panel &) { }) // (a press inside is not one outside)
+        .child(div()
+                .w(SW)
+                .h(SH)
+                .rounded(4)
+                .bg(hsv_to_rgb(pick_h, 1, 1))
+                .cursor_pointer()
+                .on_mouse_down(
+                    [sv](Panel &self, Ctx cx, const gp_mouse_event &ev)
+                    {
+                        picker_press(self);
+                        sv(self, cx, ev);
+                    })
+                .on_drag(sv)
+                .on_mouse_up([](Panel &self) { self.scrubbing = false; })
+                .child(raw(fill(SW, SH, gradient(90, { gp_stop(white1, 0), gp_stop(white0, 1) }))))
+                .child(raw(fill(SW, SH, gradient(180, { gp_stop(black0, 0), gp_stop(black1, 1) }))))
+                .child(ring(pick_s * SW, (1 - pick_v) * SH)))
+        .child(div()
+                .w(SW)
+                .h(BH)
+                .rounded(4)
+                .cursor_pointer()
+                .on_mouse_down(
+                    [hue_at](Panel &self, Ctx cx, const gp_mouse_event &ev)
+                    {
+                        picker_press(self);
+                        hue_at(self, cx, ev);
+                    })
+                .on_drag(hue_at)
+                .on_mouse_up([](Panel &self) { self.scrubbing = false; })
+                .child(raw(fill(SW, BH, gp_bg_linear_gradient(90, hue_stops, 7))))
+                .child(ring(pick_h * SW, BH / 2)))
+        .child(div()
+                .w(SW)
+                .h(BH)
+                .rounded(4)
+                .bg(SURFACE)
+                .cursor_pointer()
+                .on_mouse_down(
+                    [alpha_at](Panel &self, Ctx cx, const gp_mouse_event &ev)
+                    {
+                        picker_press(self);
+                        alpha_at(self, cx, ev);
+                    })
+                .on_drag(alpha_at)
+                .on_mouse_up([](Panel &self) { self.scrubbing = false; })
+                .child(raw(fill(SW, BH, gradient(90, { gp_stop(clear, 0), gp_stop(solid, 1) }))))
+                .child(ring(c.a * SW, BH / 2)))
+        .child(div()
+                .flex_row()
+                .items_center()
+                .gap(8)
+                .child(div().w(28).h(28).rounded(4).bg(solid))
+                .child(div().flex_1())
+                .child(small_button("Done").on_click(
+                    [](Panel &self, Ctx cx)
+                    {
+                        self.picking = nullptr;
+                        cx.notify();
+                    })))
+        .child(text(gp_fmt("r %.2f  g %.2f  b %.2f  a %.2f", c.r, c.g, c.b, c.a))
+                .text_size(11)
+                .font_mono()
+                .text_color(SUBTEXT));
+}
+
 Element Panel::render(Ctx)
 {
+    built_generation = generation; // (the handlers built now keep it, to check against)
     pp::ParticleSystemDef &def = *edited();
     selected = def.emitters.empty() ? 0 : std::min(selected, def.emitters.size() - 1);
     Rows rows;
@@ -1258,5 +1508,22 @@ Element Panel::render(Ctx)
         affector_rows(rows, &def.emitters[selected]);
     }
 
-    return div().w(400).h_full().flex_col().gap(4).pr(8).overflow_y_scroll().children(rows);
+    Element list = div().w(400).h_full().flex_col().gap(4).pr(8).overflow_y_scroll().children(rows);
+    if (!picking || picking_generation != generation)
+    {
+        picking = nullptr;
+        return list;
+    }
+    // over the list: a backdrop that closes the picker on a press outside it, and the picker
+    return div()
+        .w(400)
+        .h_full()
+        .child(std::move(list))
+        .child(div().absolute().left(0).top(0).w(400).h_full().on_mouse_down(
+            [](Panel &self, Ctx cx)
+            {
+                self.picking = nullptr;
+                cx.notify();
+            }))
+        .child(picker());
 }

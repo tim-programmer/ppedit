@@ -402,12 +402,21 @@ Element Editor::render(Ctx)
             .on_click(
                 [fn](Editor &self, Ctx cx)
                 {
-                    // (Step only steps a paused or stopped effect: the slider follows only then)
+                    // Step steps a paused, stopped or ended effect (the slider follows only
+                    // then); Run or Step on an ended one starts it again, from its start.
+                    using State = pp::ParticleSystem::State;
                     const auto &run = self.effect->running();
-                    bool        steps = fn == &pp::Effect::step && !run.empty()
-                        && (run.front().system->state() == pp::ParticleSystem::State::Paused
-                            || run.front().system->state() == pp::ParticleSystem::State::Stopped);
+                    State       was = run.empty() ? State::Ended : run.front().system->state();
+                    bool        steps = fn == &pp::Effect::step && was != State::Running
+                        && was != State::Finishing;
+                    bool again = was == State::Ended
+                        && (fn == &pp::Effect::run || fn == &pp::Effect::step);
                     (self.effect.get()->*fn)();
+                    if (again)
+                    {
+                        self.start_motion();
+                        self.play_time = 0;
+                    }
                     if (fn == &pp::Effect::stop)
                     {
                         self.start_motion(); // (the first effect, made again)

@@ -107,14 +107,28 @@ struct Panel
     // Bumped whenever the definition is replaced (undo, redo, load). A pressed element keeps its
     // handlers until release, and they point into the definition: a drag built in an older
     // generation must stop writing.
-    uint64_t    generation = 0;
-    uint64_t    drag_generation = 0; // the generation a drag began in
-    void        undo(gpuic::Ctx cx);
-    void        redo(gpuic::Ctx cx);
-    void        fresh_history();                                // the definition as it is: no steps
-    void        restore(gpuic::Ctx cx, size_t emitters_before); // after an undo or redo
-    std::string status;
-    bool        status_is_error = false;
+    uint64_t generation = 0;
+    uint64_t drag_generation = 0; // the generation a drag began in
+    bool     drag_moved = false;  // (a press that moved is no click)
+    uint64_t edits = 0; // changes made through the panel: a delayed action checks none came between
+
+    // The color picker: the color it edits (in the definition), where it opened, and the color as
+    // hue, saturation and value while it is open (so a grey keeps the hue it had). It closes when
+    // the definition is replaced or changed by anything but itself: the color may be gone.
+    pp::Color     *picking = nullptr;
+    uint64_t       picking_generation = 0;
+    gp_point       picking_at { };
+    float          pick_h = 0, pick_s = 0, pick_v = 0;
+    bool           picker_edit = false;
+    void           open_picker(gpuic::Ctx cx, pp::Color *c, gp_point at);
+    void           set_picked(gpuic::Ctx cx); // the color from pick_h, pick_s, pick_v
+    gpuic::Element picker();
+    void           undo(gpuic::Ctx cx);
+    void           redo(gpuic::Ctx cx);
+    void           fresh_history(); // the definition as it is: no steps
+    void           restore(gpuic::Ctx cx, size_t emitters_before); // after an undo or redo
+    std::string    status;
+    bool           status_is_error = false;
 
     gpuic::Element         render(gpuic::Ctx cx);
     void                   changed(gpuic::Ctx cx); // the definition changed: apply it, show it

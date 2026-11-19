@@ -198,7 +198,7 @@ void ParticleSystem::update(float frame_dt)
 
 void ParticleSystem::run()
 {
-    if (state_ == State::Stopped)
+    if (state_ == State::Stopped || state_ == State::Ended) // (ended: played again from the start)
     {
         state_ = State::Running;
         restart();
@@ -219,8 +219,8 @@ void ParticleSystem::pause()
 
 void ParticleSystem::step()
 {
-    if (state_ == State::Stopped)
-    { // (from stopped: started again, paused at its start, then the one update)
+    if (state_ == State::Stopped || state_ == State::Ended)
+    { // (from stopped or ended: started again, paused at its start, then the one update)
         state_ = State::Paused;
         restart();
     }

@@ -1002,6 +1002,16 @@ static void test_system_controls()
     CHECK(s.particle_count() == 60);
     s.stop();
     CHECK(s.state() == State::Stopped && s.particle_count() == 0 && s.time() == 0);
+    // ended: run plays it again from the start; step starts it again paused, one update in
+    pp::ParticleSystem once(one_emitter(100, 0.2f, 0.5f));
+    run(once, 1);
+    CHECK(once.state() == State::Ended);
+    once.run();
+    CHECK(once.state() == State::Running && once.time() == 0);
+    run(once, 1);
+    once.step();
+    CHECK(once.state() == State::Paused && near(once.time(), pp::FixedStep::dt)
+        && once.particle_count() == 5);
     s.step(); // a step on a stopped system starts it again, paused, one update in
     CHECK(
         s.state() == State::Paused && near(s.time(), pp::FixedStep::dt) && s.particle_count() == 5);
@@ -1573,6 +1583,22 @@ static void test_seek_and_seed(const std::string &dir)
         fx.advance(1);
         CHECK(same(positions(*fx.find("a")), first) == lock);
     }
+
+    // a chain whose effects all ended: run starts it again; step starts it paused, one update in
+    write_effect(root / "short.json", 0.2f, false, { });
+    pp::Library shortlib;
+    CHECK(shortlib.load((root / "short.json").string(), error));
+    pp::Effect done(shortlib, pp::Library::key((root / "short.json").string()));
+    done.advance(2);
+    CHECK(done.running().empty());
+    done.run();
+    CHECK(done.running().size() == 1
+        && done.find("short")->state() == pp::ParticleSystem::State::Running);
+    done.advance(2);
+    done.step();
+    CHECK(done.running().size() == 1
+        && done.find("short")->state() == pp::ParticleSystem::State::Paused
+        && near(done.find("short")->time(), pp::FixedStep::dt));
 
     // a stopped chain, sought, waits paused at the moment
     pp::Effect stopped(lib, key);

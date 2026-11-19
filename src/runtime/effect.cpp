@@ -119,8 +119,20 @@ void Effect::trigger(const std::string &event)
     }
 }
 
+// Every effect of the chain ended (and was dropped): it starts again from the first.
+void Effect::start_again()
+{
+    running_.clear();
+    start(key_, { }, { }, { }, true);
+}
+
 void Effect::run()
 {
+    if (running_.empty())
+    {
+        start_again();
+        return;
+    }
     for (Running &r : running_)
     {
         r.system->run();
@@ -137,6 +149,15 @@ void Effect::pause()
 
 void Effect::step()
 {
+    if (running_.empty())
+    {
+        start_again();
+        if (running_.empty())
+        {
+            return; // (its definition is gone from the library: nothing to start)
+        }
+        running_.front().system->pause(); // (paused at its start: the step below is its one update)
+    }
     for (Running &r : running_)
     {
         r.system->step();
