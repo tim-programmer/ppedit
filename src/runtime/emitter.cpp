@@ -1,5 +1,7 @@
 #include "emitter.hpp"
 
+#include <limits>
+
 #include "ramp.hpp"
 #include "system.hpp"
 
@@ -155,6 +157,7 @@ Emitter::Emitter(const EmitterDef &def, uint32_t seed)
     , seed_(seed)
     , particles_(def.max_particles, 64)
     , children_(def.max_particles, 8)
+    , deaths_(def.max_particles, 8)
 {
     apply(def);
 }
@@ -164,12 +167,14 @@ Emitter &Emitter::operator=(Emitter &&) noexcept = default;
 Emitter::~Emitter() = default;
 
 std::span<const ParticleSystem> Emitter::children() const { return children_.items(); }
+std::span<const ParticleSystem> Emitter::death_systems() const { return deaths_.items(); }
 
 void Emitter::apply(const EmitterDef &def)
 {
     def_ = def;
     particles_.set_max(def_.max_particles);
     children_.set_max(def_.max_particles);
+    deaths_.set_max(def_.max_particles);
     float len = length(def_.direction);
     def_.direction = len > 0 ? def_.direction * (1 / len) : Vec3 { 0, 1, 0 };
     def_.texture.columns = std::max<uint16_t>(def_.texture.columns, 1);
@@ -196,6 +201,7 @@ void Emitter::reset(bool reseed)
     }
     particles_.clear();
     children_.clear();
+    deaths_.clear();
     time_ = 0;
     debt_ = 0;
     emitting_ = true;
@@ -211,6 +217,7 @@ void Emitter::jumped(const Particle &parent)
         Quat turn = parent.orientation * conjugate(prev_orientation_);
         carry(particles_, turn, parent);
         carry(children_, turn, parent);
+        carry(deaths_, turn, parent);
     }
     prev_position_ = parent.position;
     prev_orientation_ = parent.orientation;
@@ -301,6 +308,28 @@ void Emitter::spawn(const Particle &parent, Vec3 origin, float age, size_t *syst
     *particles_.spawn() = p;
 }
 
+void Emitter::died(const Particle &p, size_t *systems_left)
+{
+    if (def_.on_death.empty() || deaths_.full() || (systems_left && *systems_left == 0))
+    {
+        return;
+    }
+    Particle at;
+    at.position = p.position;
+    at.velocity = p.velocity * def_.on_death_inherit;
+    at.orientation = p.orientation;
+    at.lifetime = std::numeric_limits<float>::max(); // (it ends when its duration does)
+    uint32_t          seed = static_cast<uint32_t>(rng_.next() * 16777216.f) + 1;
+    ParticleSystemDef d = def_.on_death[0];
+    d.flat = d.flat || flat_; // (a flat system's are flat too)
+    d.loop = false;           // (it must end: nothing else takes it away)
+    deaths_.spawn(d, at, seed);
+    if (systems_left)
+    {
+        --*systems_left;
+    }
+}
+
 // Local space: carry the live ones along with the parent's move since the last update.
 template <class T> void Emitter::carry(ParticleCollection<T> &c, Quat turn, const Particle &parent)
 {
@@ -356,6 +385,14 @@ void Emitter::live(
         }
         if (dead)
         {
+            if constexpr (std::is_same_v<T, ParticleSystem>)
+            {
+                if (systems_left) // (its place, and its children's, are free again)
+                {
+                    *systems_left += 1 + item.system_count();
+                }
+            }
+            died(p, systems_left);
             c.kill(i);
         }
         else
@@ -378,6 +415,30 @@ void Emitter::update(const Particle &parent, float dt, size_t *systems_left)
         Quat turn = parent.orientation * conjugate(prev_orientation_);
         carry(particles_, turn, parent);
         carry(children_, turn, parent);
+        carry(deaths_, turn, parent);
+    }
+    // (the ones started below begin next update, as a child does)
+    for (size_t i = 0; i < deaths_.size();)
+    { // each drifts on its velocity, no affectors, until its own end
+        ParticleSystem &s = deaths_.items()[i];
+        s.position += s.velocity * dt;
+        if (flat_)
+        {
+            hold_flat(s);
+        }
+        s.update_as_child(systems_left);
+        if (s.state() == ParticleSystem::State::Ended)
+        {
+            if (systems_left)
+            {
+                ++*systems_left; // (its place is free again)
+            }
+            deaths_.kill(i);
+        }
+        else
+        {
+            i++;
+        }
     }
     live(particles_, particles_.items(), dt, systems_left);
     if (children_.size())

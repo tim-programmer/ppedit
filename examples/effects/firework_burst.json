@@ -29,6 +29,26 @@
         { "type": "gravity", "acceleration": [0, -110, 0] },
         { "type": "drag", "amount": 0.9 }
       ],
+      "on_death_inherit": 0.3,
+      "on_death": {
+        "duration": 0.6,
+        "emitters": [
+          {
+            "rate": 0,
+            "bursts": [{ "time": 0, "count": 8 }],
+            "inherit": 0,
+            "speed": [30, 70],
+            "spread": 180,
+            "life": [0.25, 0.45],
+            "max_particles": 8,
+            "affectors": [
+              { "type": "drag", "amount": 2 },
+              { "type": "color_ramp", "ramp": [[0, [1, 1, 0.9, 1]], [0.4, [1, 0.8, 0.4, 0.9]], [1, [1, 0.5, 0.3, 0]]] },
+              { "type": "size_ramp", "ramp": [[0, 7], [1, 2]] }
+            ]
+          }
+        ]
+      },
       "child_system": {
         "duration": 3,
         "loop": true,

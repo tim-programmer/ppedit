@@ -664,6 +664,97 @@ static void test_child_systems()
     CHECK(tree.system_count() == 5);
 }
 
+static void test_death_systems()
+{
+    pp::ParticleSystemDef pop; // a burst of 5, a second long
+    pop.duration = 1;
+    pop.emitters = { pp::EmitterDef { } };
+    pop.emitters[0].rate = 0;
+    pop.emitters[0].bursts = { { 0, 5 } };
+    pop.emitters[0].life = { 0.5f, 0.5f };
+
+    // each dying rocket starts one where it died, with on_death_inherit of its velocity
+    pp::ParticleSystemDef def = fireworks(3, 0.3f, 100);
+    def.emitters[0].on_death = { pop };
+    def.emitters[0].on_death_inherit = 0.5f;
+    pp::ParticleSystem s(def);
+    run(s, 0.5f);
+    auto deaths = s.emitters()[0].death_systems();
+    CHECK(s.emitters()[0].children().empty() && deaths.size() == 3 && s.system_count() == 3);
+    for (const pp::ParticleSystem &d : deaths)
+    {
+        CHECK(near(d.velocity, { 0, 5, 0 }) && d.position.y > 2.9f);
+        CHECK(d.emitters()[0].particles().size() == 5);
+    }
+    CHECK(s.particle_count() == 3 + 15);
+    // each runs to its own end, then goes
+    run(s, 1.5f);
+    CHECK(s.system_count() == 0 && s.particle_count() == 0);
+
+    // negative: an inherit below 0 sends it back the way the rocket came
+    def.emitters[0].on_death_inherit = -1;
+    pp::ParticleSystem back(def);
+    run(back, 0.5f);
+    CHECK(near(back.emitters()[0].death_systems()[0].velocity, { 0, -10, 0 }));
+
+    // zero: a death system with no emitters still starts, and ends with its duration
+    pp::ParticleSystemDef empty = fireworks(3, 0.3f, 100);
+    empty.emitters[0].on_death = { pp::ParticleSystemDef { } };
+    empty.emitters[0].on_death[0].duration = 0.2f;
+    pp::ParticleSystem bare(empty);
+    run(bare, 0.4f);
+    CHECK(bare.system_count() == 3 && bare.particle_count() == 3);
+    run(bare, 0.5f);
+    CHECK(bare.system_count() == 0);
+
+    // a looping one is run once all the same: it ends, and so does the system
+    pp::ParticleSystemDef looped = fireworks(3, 0.3f, 100);
+    looped.duration = 0.5f;
+    looped.emitters[0].on_death = { pop };
+    looped.emitters[0].on_death[0].loop = true;
+    pp::ParticleSystem once(looped);
+    run(once, 3);
+    CHECK(once.state() == pp::ParticleSystem::State::Ended);
+
+    // the cap holds: 4 rockets under a cap of 4, and a dying rocket's place goes to its pop
+    pp::ParticleSystemDef capped = fireworks(10, 0.3f, 4);
+    capped.emitters[0].on_death = { pop };
+    pp::ParticleSystem c(capped);
+    run(c, 0.5f);
+    CHECK(c.system_count() == 4 && c.emitters()[0].death_systems().size() == 4);
+
+    // huge: 5000 particles dying at once start no more than the cap
+    pp::ParticleSystemDef many;
+    many.duration = 100;
+    many.max_systems = 1000;
+    pp::EmitterDef dots;
+    dots.rate = 0;
+    dots.bursts = { { 0, 5000 } };
+    dots.max_particles = 5000;
+    dots.life = { 0.1f, 0.1f };
+    dots.on_death = { pop };
+    many.emitters = { dots };
+    pp::ParticleSystem crowd(many);
+    run(crowd, 0.3f);
+    CHECK(crowd.system_count() == 1000);
+
+    // nested: a pop whose sparks pop in turn; all of them count
+    pp::ParticleSystemDef twice = fireworks(2, 0.1f, 100);
+    twice.emitters[0].on_death = { pop };
+    twice.emitters[0].on_death[0].emitters[0].on_death = { pop };
+    pp::ParticleSystem chain(twice);
+    run(chain, 0.9f); // (the rockets die at 0.1, their sparks at about 0.65)
+    CHECK(chain.system_count() == 2 + 10);
+
+    // a stop starts none for the particles it clears
+    pp::ParticleSystem stopped(def);
+    run(stopped, 0.2f);
+    stopped.stop();
+    stopped.run();
+    run(stopped, 0.1f);
+    CHECK(stopped.system_count() == 3 && stopped.emitters()[0].death_systems().empty());
+}
+
 static void test_apply_clamps_frames()
 {
     pp::EmitterDef d = long_lived();
@@ -1108,6 +1199,9 @@ static pp::ParticleSystemDef everything()
     spark.child_system = { pp::ParticleSystemDef { } };
     spark.child_system[0].duration = 0.5f;
     spark.child_system[0].emitters = { pp::EmitterDef { } };
+    spark.on_death = { spark.child_system[0] };
+    spark.on_death[0].duration = 0.25f;
+    spark.on_death_inherit = 0.25f;
     s.emitters = { e, spark };
     return s;
 }
@@ -1158,6 +1252,22 @@ static void test_json(const std::string &dir)
         deep = R"({"emitters": [{"child_system": )" + deep + "}]}";
     }
     CHECK(error_says(deep, "nested deeper"));
+    std::string deep_death = "{}"; // on_death systems nest no deeper
+    for (int i = 0; i < 20; i++)
+    {
+        deep_death = R"({"emitters": [{"on_death": )" + deep_death + "}]}";
+    }
+    CHECK(error_says(deep_death, "on_death.emitters[0].on_death"));
+    CHECK(error_says(deep_death, "nested deeper"));
+    CHECK(error_says(R"({"emitters": [{"on_death": [1]}]})", "on_death"));
+    CHECK(error_says(R"({"emitters": [{"on_death_inherit": "half"}]})", "on_death_inherit"));
+    { // an empty on_death system loads; a negative inherit is kept (it sends it back)
+        pp::ParticleSystemDef d;
+        CHECK(
+            pp::from_json(R"({"emitters": [{"on_death": {}, "on_death_inherit": -1}]})", d, error));
+        CHECK(d.emitters[0].on_death.size() == 1 && d.emitters[0].on_death[0].emitters.empty()
+            && d.emitters[0].on_death_inherit == -1);
+    }
     CHECK(error_says(R"({"emitters": null})", "emitters"));
     CHECK(error_says(R"({"emitters": [{"bursts": [{"time": 0, "count": -1}]}]})", "count"));
     CHECK(error_says(R"({"emitters": [{"max_particles": -5}]})", "max_particles"));
@@ -1628,6 +1738,7 @@ int main(int argc, char **argv)
     test_flat();
     test_flocking();
     test_child_systems();
+    test_death_systems();
     test_apply_clamps_frames();
     test_system_apply();
     test_system_review_fixes();

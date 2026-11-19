@@ -133,6 +133,9 @@ dead one is replaced by the last) without leaving a pointer dangling.
 Spawns into its collection. Holds:
 
 - what it emits: particles, or child systems (a `ParticleSystemDef`)
+- optionally, a system to start where each of its particles (or child systems) dies, taking
+  `on_death_inherit` of its velocity and running until its own end (a firework star bursting into
+  sparks); it counts toward the systems cap, and a stop starts none
 - a shape to spawn in, placed, turned and moved by the system (see Shapes), centred at an offset
   in the system's frame (sparks at a hit point on a target, flames over all of it)
 - a start delay on the system's timeline (the summoning circle, then the runes, then the creature)

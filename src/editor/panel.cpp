@@ -119,12 +119,19 @@ pp::ParticleSystemDef *Panel::edited()
     pp::ParticleSystemDef *d = &ed->def;
     for (size_t n = 0; n < path.size(); n++)
     {
-        if (path[n] >= d->emitters.size() || d->emitters[path[n]].child_system.empty())
+        if (path[n].emitter >= d->emitters.size())
         {
             path.resize(n); // (what it led to was removed)
             break;
         }
-        d = &d->emitters[path[n]].child_system[0];
+        pp::EmitterDef &e = d->emitters[path[n].emitter];
+        auto           &down = path[n].death ? e.on_death : e.child_system;
+        if (down.empty())
+        {
+            path.resize(n);
+            break;
+        }
+        d = &down[0];
     }
     return d;
 }
@@ -274,10 +281,9 @@ void Panel::import(Ctx cx, const std::string &file)
     show(ok, ok ? "imported " + std::to_string(ed->mesh.size() / 3) + " triangles" : err, cx);
 }
 
-void Panel::set_texture(
-    Ctx cx, const std::vector<size_t> &at, size_t index, const std::string &file)
+void Panel::set_texture(Ctx cx, const std::vector<Down> &at, size_t index, const std::string &file)
 {
-    std::vector<size_t> now = path;
+    std::vector<Down> now = path;
     path = at;
     pp::ParticleSystemDef *d = edited();
     bool                   found = path == at && index < d->emitters.size();
@@ -809,11 +815,55 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity 
                                  .on_click(
                                      [index](Panel &self, Ctx cx)
                                      {
-                                         self.path.push_back(index);
+                                         self.path.push_back({ index, false });
                                          self.selected = 0;
                                          cx.notify();
                                      })
                            : nullptr));
+    bool deaths = !e->on_death.empty();
+    rows.push_back(div()
+            .flex_row()
+            .items_center()
+            .gap(6)
+            .child(label_cell("on death"))
+            .child(small_button(deaths ? "a system" : "nothing")
+                    .on_click(
+                        [e, built = built_generation](Panel &self, Ctx cx)
+                        {
+                            if (built
+                                != self.generation) // (a definition undone since: `e` is gone)
+                            {
+                                return;
+                            }
+                            if (e->on_death.empty())
+                            { // a small pop to start from
+                                pp::ParticleSystemDef pop;
+                                pop.duration = 1;
+                                pop.emitters = { pp::EmitterDef { } };
+                                pop.emitters[0].rate = 0;
+                                pop.emitters[0].bursts = { { 0, 10 } };
+                                pop.emitters[0].spread = 180;
+                                e->on_death = { pop };
+                            }
+                            else
+                            {
+                                e->on_death.clear();
+                            }
+                            self.changed(cx);
+                        }))
+            .child(deaths ? small_button("edit on-death system >")
+                                .on_click(
+                                    [index](Panel &self, Ctx cx)
+                                    {
+                                        self.path.push_back({ index, true });
+                                        self.selected = 0;
+                                        cx.notify();
+                                    })
+                          : nullptr));
+    if (deaths)
+    {
+        rows.push_back(number("death inherit", &e->on_death_inherit, 0.05f, 0, 2));
+    }
     rows.push_back(choice("shape", &e->shape, shapes));
     if (e->shape == pp::Shape::Mesh)
     {
@@ -888,7 +938,7 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity 
                     .on_click(
                         [index](Panel &self, Ctx cx)
                         {
-                            std::vector<size_t> at = self.path;
+                            std::vector<Panel::Down> at = self.path;
                             cx.open_file_dialog({ { "Images", "png;jpg;jpeg;tga;bmp;gif" } },
                                 self.dialog_start("textures").c_str(), false,
                                 [at, index](Panel &self, Ctx cx, const FileChoice &c)
@@ -1345,11 +1395,13 @@ Element Panel::render(Ctx)
                 .flex_row()
                 .items_center()
                 .gap(8)
-                .child(heading(gp_fmt("Child system, %zu down", path.size())))
+                .child(heading(gp_fmt(
+                    path.back().death ? "On-death system, %zu down" : "Child system, %zu down",
+                    path.size())))
                 .child(small_button("< back").mt(10).on_click(
                     [](Panel &self, Ctx cx)
                     {
-                        self.selected = self.path.back();
+                        self.selected = self.path.back().emitter;
                         self.path.pop_back();
                         cx.notify();
                     })));

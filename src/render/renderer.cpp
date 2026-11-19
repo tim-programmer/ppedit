@@ -238,7 +238,7 @@ void Renderer::draw_level(
     for (size_t k = 0; k < emitters; k++)
     {
         const EmitterDef                   *d = nullptr;
-        std::vector<const ParticleSystem *> next;
+        std::vector<const ParticleSystem *> next, deaths; // (each its own definition)
         gathered_.clear();
         for (const ParticleSystem *s : systems)
         {
@@ -251,6 +251,10 @@ void Renderer::draw_level(
                 {
                     next.push_back(&c);
                 }
+                for (const ParticleSystem &c : e.death_systems())
+                {
+                    deaths.push_back(&c);
+                }
             }
         }
         if (!gathered_.empty())
@@ -260,6 +264,10 @@ void Renderer::draw_level(
         if (!next.empty())
         {
             draw_level(next, eye, texture);
+        }
+        if (!deaths.empty())
+        {
+            draw_level(deaths, eye, texture);
         }
     }
 }

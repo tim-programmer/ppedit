@@ -88,14 +88,21 @@ struct Editor
 // The definition, as rows of fields; built again only when something in it changes.
 struct Panel
 {
-    Editor             *ed = nullptr;
-    gp_entity           file_input { };    // the file path's text input
-    gp_entity           mesh_input { };    // the mesh file's
-    gp_entity           texture_input { }; // a texture's, for the emitter shown
-    gp_entity           event_input { };   // an event name, for a link
-    std::vector<size_t> path; // emitter indexes from the root down to the child system edited
-    size_t              selected = 0; // the emitter shown, in the system edited
-    float               scrub_x = 0, scrub_start = 0;
+    Editor   *ed = nullptr;
+    gp_entity file_input { };    // the file path's text input
+    gp_entity mesh_input { };    // the mesh file's
+    gp_entity texture_input { }; // a texture's, for the emitter shown
+    gp_entity event_input { };   // an event name, for a link
+    // From the root down to the system edited: an emitter's child system, or its on_death one.
+    struct Down
+    {
+        size_t emitter = 0;
+        bool   death = false;
+        bool   operator==(const Down &) const = default;
+    };
+    std::vector<Down> path;
+    size_t            selected = 0; // the emitter shown, in the system edited
+    float             scrub_x = 0, scrub_start = 0;
 
     // Undo (DESIGN.md, step 14): what the definition was before each step, and after each undone
     // one. `committed` is the definition as of the last step, to tell a real change from none.
@@ -143,7 +150,7 @@ struct Panel
     void import(gpuic::Ctx cx, const std::string &file);
     void add_link(gpuic::Ctx cx, const std::string &file); // an end link to that effect
     void set_texture(
-        gpuic::Ctx cx, const std::vector<size_t> &at, size_t index, const std::string &file);
+        gpuic::Ctx cx, const std::vector<Down> &at, size_t index, const std::string &file);
     void show(bool ok, const std::string &message, gpuic::Ctx cx); // the status line
     // Where a dialog for this kind of file ("effects", "meshes", "textures") starts: the folder
     // the last one chose in, if it is still there, else the effects folder, Documents or home.

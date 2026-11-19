@@ -97,6 +97,11 @@ struct EmitterDef
     // Empty: it emits particles. One: it emits these systems, each moving and dying as a particle
     // does (fireworks: each spark a system with its own emitter).
     std::vector<ParticleSystemDef> child_system;
+    // One: where each of its particles (or child systems) dies, this system starts, taking
+    // `on_death_inherit` of its velocity, and runs until it ends: a star bursting into sparks.
+    // Not for particles a stop clears. It never loops.
+    std::vector<ParticleSystemDef> on_death;
+    float                          on_death_inherit = 0;
     Texture                        texture;
     Blend                          blend = Blend::Additive;
     Facing                         facing = Facing::Camera;
@@ -148,10 +153,12 @@ public:
 
     std::span<const Particle>       particles() const { return particles_.items(); }
     std::span<const ParticleSystem> children() const;
+    std::span<const ParticleSystem> death_systems() const; // started by on_death
     const EmitterDef               &def() const { return def_; }
 
 private:
     void spawn(const Particle &parent, Vec3 origin, float age, size_t *systems_left);
+    void died(const Particle &p, size_t *systems_left); // starts its on_death system there
     template <class T> void carry(ParticleCollection<T> &c, Quat turn, const Particle &parent);
     template <class T>
     void live(
@@ -162,6 +169,7 @@ private:
     uint32_t                               seed_;
     ParticleCollection<Particle>           particles_;
     ParticleCollection<ParticleSystem>     children_;
+    ParticleCollection<ParticleSystem>     deaths_;    // (apart: the renderer groups by definition)
     std::vector<Particle>                  bases_;     // the children, as particles, for begin()
     std::vector<Vec3>                      mesh_;      // corners, 3 a triangle
     std::vector<float>                     mesh_area_; // running total of the triangles' areas

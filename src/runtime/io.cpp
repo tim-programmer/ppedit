@@ -351,6 +351,11 @@ json emitter_to_json(const EmitterDef &e)
     {
         j["child_system"] = system_to_json(e.child_system[0]);
     }
+    if (!e.on_death.empty())
+    {
+        j["on_death"] = system_to_json(e.on_death[0]);
+        j["on_death_inherit"] = e.on_death_inherit;
+    }
     return j;
 }
 
@@ -422,6 +427,22 @@ EmitterDef emitter_from_json(const json &j, int depth)
         catch (const std::exception &ex)
         {
             throw std::runtime_error("child_system." + std::string(ex.what()));
+        }
+    }
+    get(j, "on_death_inherit", e.on_death_inherit);
+    if (j.contains("on_death"))
+    {
+        try
+        {
+            if (depth >= max_depth)
+            {
+                throw std::runtime_error("nested deeper than " + std::to_string(max_depth));
+            }
+            e.on_death = { system_from_json(j["on_death"], depth + 1) };
+        }
+        catch (const std::exception &ex)
+        {
+            throw std::runtime_error("on_death." + std::string(ex.what()));
         }
     }
     return e;
@@ -582,6 +603,10 @@ template <class F> static void each_texture(ParticleSystemDef &def, F &&f)
             f(e.texture.path);
         }
         for (ParticleSystemDef &child : e.child_system)
+        {
+            each_texture(child, f);
+        }
+        for (ParticleSystemDef &child : e.on_death)
         {
             each_texture(child, f);
         }
