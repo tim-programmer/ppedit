@@ -55,6 +55,19 @@ private:
         const std::vector<const ParticleSystem *> &systems, Vec3 eye, const TextureFor &texture);
     void draw_batch(
         const EmitterDef &d, std::vector<Particle> &ps, Vec3 eye, const TextureFor &texture);
+    // The ribbons of one emitter definition's particles, in every system at this level.
+    void draw_trails(const EmitterDef &d, const std::vector<const Emitter *> &emitters, Vec3 eye);
+
+    struct RibbonVertex
+    {
+        Vec3  position;
+        Color color;
+        float across; // -1 to 1 over its width: the edges fade
+    };
+    unsigned                  ribbon_program_ = 0, ribbon_vao_ = 0, ribbon_vbo_ = 0;
+    int                       ru_view_ = -1, ru_proj_ = -1;
+    float                     since_ = 0; // the system's time since its last update, while drawing
+    std::vector<RibbonVertex> ribbon_;
 
     std::vector<Particle> gathered_; // one emitter definition's particles, from every instance
 };

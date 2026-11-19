@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <tuple>
 
 namespace pp
 {
@@ -75,6 +76,31 @@ void main() {
 }
 )";
 
+    // Ribbons: triangles built on the CPU, already facing the camera.
+    const char *ribbon_vs_src = R"(#version 330 core
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec4 a_color;
+layout(location = 2) in float a_across;
+uniform mat4 u_view, u_proj;
+out vec4 v_color;
+out float v_across;
+void main() {
+  gl_Position = u_proj * u_view * vec4(a_pos, 1.0);
+  v_color = a_color;
+  v_across = a_across;
+}
+)";
+
+    const char *ribbon_fs_src = R"(#version 330 core
+in vec4 v_color;
+in float v_across;
+out vec4 o;
+void main() {
+  float a = v_color.a * max(0.0, 1.0 - v_across * v_across); // (soft edges, as the dot's)
+  o = vec4(v_color.rgb * a, a);
+}
+)";
+
     std::string compile(const gl::Functions &gl, unsigned type, const char *src, unsigned &out)
     {
         out = gl.CreateShader(type);
@@ -93,6 +119,36 @@ void main() {
 
 } // namespace
 
+// A linked program from two sources; empty, or why not.
+static std::string build(
+    const gl::Functions &gl, const char *vs_text, const char *fs_text, unsigned &program)
+{
+    unsigned    vs = 0, fs = 0;
+    std::string error = compile(gl, gl::VERTEX_SHADER, vs_text, vs);
+    if (error.empty())
+    {
+        error = compile(gl, gl::FRAGMENT_SHADER, fs_text, fs);
+    }
+    if (error.empty())
+    {
+        program = gl.CreateProgram();
+        gl.AttachShader(program, vs);
+        gl.AttachShader(program, fs);
+        gl.LinkProgram(program);
+        int ok = 0;
+        gl.GetProgramiv(program, gl::LINK_STATUS, &ok);
+        if (!ok)
+        {
+            char log[1024] = { };
+            gl.GetProgramInfoLog(program, sizeof log, nullptr, log);
+            error = std::string("link: ") + log;
+        }
+    }
+    gl.DeleteShader(vs);
+    gl.DeleteShader(fs);
+    return error;
+}
+
 Renderer::Renderer(gl::GetProc get_proc)
 {
     if (const char *missing = gl::load(gl_, get_proc))
@@ -100,29 +156,11 @@ Renderer::Renderer(gl::GetProc get_proc)
         error_ = std::string("no ") + missing;
         return;
     }
-    unsigned vs = 0, fs = 0;
-    error_ = compile(gl_, gl::VERTEX_SHADER, vs_src, vs);
+    error_ = build(gl_, vs_src, fs_src, program_);
     if (error_.empty())
     {
-        error_ = compile(gl_, gl::FRAGMENT_SHADER, fs_src, fs);
+        error_ = build(gl_, ribbon_vs_src, ribbon_fs_src, ribbon_program_);
     }
-    if (error_.empty())
-    {
-        program_ = gl_.CreateProgram();
-        gl_.AttachShader(program_, vs);
-        gl_.AttachShader(program_, fs);
-        gl_.LinkProgram(program_);
-        int ok = 0;
-        gl_.GetProgramiv(program_, gl::LINK_STATUS, &ok);
-        if (!ok)
-        {
-            char log[1024] = { };
-            gl_.GetProgramInfoLog(program_, sizeof log, nullptr, log);
-            error_ = std::string("link: ") + log;
-        }
-    }
-    gl_.DeleteShader(vs);
-    gl_.DeleteShader(fs);
     if (!error_.empty())
     {
         return;
@@ -161,6 +199,22 @@ Renderer::Renderer(gl::GetProc get_proc)
         reinterpret_cast<const void *>(offsetof(Particle, frame)));
     gl_.VertexAttribDivisor(6, 1);
 
+    // The ribbons' vertices
+    ru_view_ = gl_.GetUniformLocation(ribbon_program_, "u_view");
+    ru_proj_ = gl_.GetUniformLocation(ribbon_program_, "u_proj");
+    gl_.GenVertexArrays(1, &ribbon_vao_);
+    gl_.BindVertexArray(ribbon_vao_);
+    gl_.GenBuffers(1, &ribbon_vbo_);
+    gl_.BindBuffer(gl::ARRAY_BUFFER, ribbon_vbo_);
+    for (auto [loc, n, offset] : { std::tuple { 0u, 3, offsetof(RibbonVertex, position) },
+             std::tuple { 1u, 4, offsetof(RibbonVertex, color) },
+             std::tuple { 2u, 1, offsetof(RibbonVertex, across) } })
+    {
+        gl_.EnableVertexAttribArray(loc);
+        gl_.VertexAttribPointer(
+            loc, n, gl::FLOAT, 0, sizeof(RibbonVertex), reinterpret_cast<const void *>(offset));
+    }
+
     // The default texture: a soft round dot, white, alpha falling off as 1 - d^2.
     constexpr int        n = 64;
     std::vector<uint8_t> px(n * n * 4, 255);
@@ -190,6 +244,9 @@ Renderer::~Renderer()
         gl_.DeleteBuffers(1, &vbo_);
         gl_.DeleteVertexArrays(1, &vao_);
         gl_.DeleteProgram(program_);
+        gl_.DeleteBuffers(1, &ribbon_vbo_);
+        gl_.DeleteVertexArrays(1, &ribbon_vao_);
+        gl_.DeleteProgram(ribbon_program_);
     }
 }
 
@@ -206,6 +263,10 @@ void Renderer::draw(const ParticleSystem &system, const Camera &cam, const Textu
     float        ez = -(v[8] * v[12] + v[9] * v[13] + v[10] * v[14]);
     Vec3         eye { ex, ey, ez };
 
+    gl_.UseProgram(ribbon_program_);
+    gl_.UniformMatrix4fv(ru_view_, 1, 0, cam.view);
+    gl_.UniformMatrix4fv(ru_proj_, 1, 0, cam.proj);
+    since_ = system.since_update();
     gl_.UseProgram(program_);
     gl_.UniformMatrix4fv(u_view_, 1, 0, cam.view);
     gl_.UniformMatrix4fv(u_proj_, 1, 0, cam.proj);
@@ -239,6 +300,7 @@ void Renderer::draw_level(
     {
         const EmitterDef                   *d = nullptr;
         std::vector<const ParticleSystem *> next, deaths; // (each its own definition)
+        std::vector<const Emitter *>        trailing;
         gathered_.clear();
         for (const ParticleSystem *s : systems)
         {
@@ -247,6 +309,10 @@ void Renderer::draw_level(
                 const Emitter &e = s->emitters()[k];
                 d = d ? d : &e.def();
                 gathered_.insert(gathered_.end(), e.particles().begin(), e.particles().end());
+                if (!e.trails().empty())
+                {
+                    trailing.push_back(&e);
+                }
                 for (const ParticleSystem &c : e.children())
                 {
                     next.push_back(&c);
@@ -261,6 +327,10 @@ void Renderer::draw_level(
         {
             draw_batch(*d, gathered_, eye, texture);
         }
+        if (!trailing.empty())
+        {
+            draw_trails(*d, trailing, eye); // (in the batch's blend)
+        }
         if (!next.empty())
         {
             draw_level(next, eye, texture);
@@ -270,6 +340,70 @@ void Renderer::draw_level(
             draw_level(deaths, eye, texture);
         }
     }
+}
+
+// Each particle's points, then where it is drawn now (as the vertex shader puts it, `since_`
+// on), as a strip of quads: two triangles a segment, turned to face the eye.
+void Renderer::draw_trails(
+    const EmitterDef &d, const std::vector<const Emitter *> &emitters, Vec3 eye)
+{
+    ribbon_.clear();
+    std::vector<Vec3> pts;
+    for (const Emitter *e : emitters)
+    {
+        std::span<const Particle> ps = e->particles();
+        for (size_t i = 0; i < ps.size() && i < e->trails().size(); i++)
+        {
+            const Particle &p = ps[i];
+            pts.assign(e->trails()[i].begin(), e->trails()[i].end());
+            pts.push_back(
+                p.position + p.velocity * since_ + p.acceleration * (0.5f * since_ * since_));
+            if (pts.size() < 2)
+            {
+                continue;
+            }
+            size_t n = pts.size();
+            auto   at = [&](size_t k, Vec3 &left, Vec3 &right, Color &c)
+            {
+                float s = 1 - static_cast<float>(k) / static_cast<float>(n - 1); // 0 head, 1 tail
+                float w = p.size * (d.trail.width.empty() ? 1 : d.trail.width.at(s));
+                Color m = d.trail.color.empty() ? Color { 1, 1, 1, 1 - s } : d.trail.color.at(s);
+                c = { p.color.r * m.r, p.color.g * m.g, p.color.b * m.b, p.color.a * m.a };
+                Vec3  along = pts[std::min(k + 1, n - 1)] - pts[k > 0 ? k - 1 : 0];
+                Vec3  side = cross(along, pts[k] - eye);
+                float len = length(side);
+                side = len > 0 ? side * (w * 0.5f / len) : Vec3 { };
+                left = pts[k] - side;
+                right = pts[k] + side;
+            };
+            Vec3  l0, r0, l1, r1;
+            Color c0, c1;
+            at(0, l0, r0, c0);
+            for (size_t k = 1; k < n; k++)
+            {
+                at(k, l1, r1, c1);
+                ribbon_.insert(ribbon_.end(),
+                    { { l0, c0, -1 }, { r0, c0, 1 }, { l1, c1, -1 }, { r0, c0, 1 }, { r1, c1, 1 },
+                        { l1, c1, -1 } });
+                l0 = l1;
+                r0 = r1;
+                c0 = c1;
+            }
+        }
+    }
+    if (ribbon_.empty())
+    {
+        return;
+    }
+    gl_.UseProgram(ribbon_program_);
+    gl_.BindVertexArray(ribbon_vao_);
+    gl_.BindBuffer(gl::ARRAY_BUFFER, ribbon_vbo_);
+    gl_.BufferData(gl::ARRAY_BUFFER, static_cast<intptr_t>(ribbon_.size() * sizeof(RibbonVertex)),
+        ribbon_.data(), gl::STREAM_DRAW);
+    gl_.DrawArrays(gl::TRIANGLES, 0, static_cast<int>(ribbon_.size()));
+    gl_.UseProgram(program_); // (back to the particles')
+    gl_.BindVertexArray(vao_);
+    gl_.BindBuffer(gl::ARRAY_BUFFER, vbo_);
 }
 
 void Renderer::draw_batch(

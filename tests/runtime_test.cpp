@@ -755,6 +755,91 @@ static void test_death_systems()
     CHECK(stopped.system_count() == 3 && stopped.emitters()[0].death_systems().empty());
 }
 
+static void test_trails()
+{
+    // one particle flying along +X: its trail is where it was, a point an update, the last 5
+    pp::EmitterDef d = long_lived();
+    d.rate = 0;
+    d.bursts = { { 0, 1 } };
+    d.speed = { 100, 100 };
+    d.direction = { 1, 0, 0 };
+    d.trail.length = 5;
+    pp::Emitter e(d, 1);
+    for (int i = 0; i < 3; i++)
+    {
+        e.update({ }, pp::FixedStep::dt);
+    }
+    CHECK(e.trails().size() == 1 && e.trails()[0].size() == 3); // (its spawn, then 2 updates)
+    for (int i = 0; i < 10; i++)
+    {
+        e.update({ }, pp::FixedStep::dt);
+    }
+    const std::vector<pp::Vec3> &t = e.trails()[0];
+    CHECK(t.size() == 5 && near(t.back(), e.particles()[0].position));
+    bool path = true;
+    for (size_t k = 0; k + 1 < t.size(); k++)
+    {
+        path = path && near(t[k + 1] - t[k], { 100 * pp::FixedStep::dt, 0, 0 });
+    }
+    CHECK(path);
+
+    // as particles die, each trail stays with its particle
+    pp::EmitterDef many = long_lived();
+    many.rate = 100;
+    many.life = { 0.1f, 1 };
+    many.speed = { 50, 50 };
+    many.spread = 180;
+    many.trail.length = 8;
+    pp::Emitter m(many, 3);
+    auto        aligned = [&]
+    {
+        bool ok = m.trails().size() == m.particles().size();
+        for (size_t i = 0; ok && i < m.trails().size(); i++)
+        {
+            ok = m.trails()[i].size() <= many.trail.length
+                && near(m.trails()[i].back(), m.particles()[i].position);
+        }
+        return ok;
+    };
+    for (int i = 0; i < 30; i++)
+    {
+        m.update({ }, pp::FixedStep::dt);
+    }
+    CHECK(m.particles().size() > 20 && aligned());
+    // a shorter trail drops its oldest points; none keeps none
+    many.trail.length = 3;
+    m.apply(many);
+    CHECK(aligned());
+    many.trail.length = 0;
+    m.apply(many);
+    m.update({ }, pp::FixedStep::dt);
+    CHECK(m.trails().empty() && !m.particles().empty());
+    // huge: held to 256 points
+    many.trail.length = 100000;
+    m.apply(many);
+    CHECK(m.def().trail.length == 256);
+
+    // local space: the points move with the parent
+    pp::EmitterDef local = d;
+    local.space = pp::Space::Local;
+    local.trail.length = 20;
+    pp::Emitter  l(local, 1);
+    pp::Particle parent;
+    for (int i = 0; i < 4; i++)
+    {
+        l.update(parent, pp::FixedStep::dt);
+    }
+    std::vector<pp::Vec3> before = l.trails()[0];
+    parent.position = { 10, 0, 0 };
+    l.update(parent, pp::FixedStep::dt);
+    bool moved = l.trails()[0].size() == before.size() + 1;
+    for (size_t k = 0; moved && k < before.size(); k++)
+    {
+        moved = near(l.trails()[0][k], before[k] + pp::Vec3 { 10, 0, 0 });
+    }
+    CHECK(moved);
+}
+
 static void test_apply_clamps_frames()
 {
     pp::EmitterDef d = long_lived();
@@ -1202,6 +1287,9 @@ static pp::ParticleSystemDef everything()
     spark.on_death = { spark.child_system[0] };
     spark.on_death[0].duration = 0.25f;
     spark.on_death_inherit = 0.25f;
+    spark.trail.length = 6;
+    spark.trail.width.stops = { { 0, 1 }, { 1, 0.25f } };
+    spark.trail.color.stops = { { 0, { 1, 0.8f, 0.3f, 1 } }, { 1, { 1, 0.2f, 0, 0 } } };
     s.emitters = { e, spark };
     return s;
 }
@@ -1277,6 +1365,15 @@ static void test_json(const std::string &dir)
     CHECK(error_says(R"({"emitters": [{"direction": [0, -1e39, 0]}]})", "/emitters/0/direction/1"));
     CHECK(error_says(R"({"emitters": [{"rate_ramp": [[0, 1], [1, 1e40]]}]})", "rate_ramp"));
     CHECK(error_says(std::string(5000, '[') + std::string(5000, ']'), "too deep"));
+    // trails: a negative or huge length says so; 0 is none, and is not written
+    CHECK(error_says(R"({"emitters": [{"trail": {"length": -1}}]})", "trail.length"));
+    CHECK(error_says(R"({"emitters": [{"trail": {"length": 100000}}]})", "trail.length"));
+    CHECK(error_says(R"({"emitters": [{"trail": {"width": [[1, 0], [0, 1]]}}]})", "trail.width"));
+    {
+        pp::ParticleSystemDef none;
+        CHECK(pp::from_json(R"({"emitters": [{"trail": {"length": 0}}]})", none, error));
+        CHECK(pp::to_json(none).find("trail") == std::string::npos);
+    }
     { // a huge rate that a float holds spawns a pool's worth, no more (and no overflow)
         pp::EmitterDef huge = long_lived();
         huge.rate = 1e30f;
@@ -1758,6 +1855,7 @@ int main(int argc, char **argv)
     test_flocking();
     test_child_systems();
     test_death_systems();
+    test_trails();
     test_apply_clamps_frames();
     test_system_apply();
     test_system_review_fixes();

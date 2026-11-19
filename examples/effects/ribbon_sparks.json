@@ -1,0 +1,26 @@
+{
+  "duration": 4,
+  "loop": true,
+  "emitters": [
+    {
+      "rate": 18,
+      "speed": [260, 380],
+      "direction": [0, 1, 0],
+      "spread": 30,
+      "life": [1.2, 1.6],
+      "size": [7, 9],
+      "color_min": [1, 0.95, 0.8, 1],
+      "color_max": [1, 0.8, 0.5, 1],
+      "max_particles": 60,
+      "affectors": [
+        { "type": "gravity", "acceleration": [0, -420, 0] },
+        { "type": "color_ramp", "ramp": [[0, [1, 1, 0.9, 1]], [0.7, [1, 0.7, 0.3, 1]], [1, [1, 0.3, 0.1, 0]]] }
+      ],
+      "trail": {
+        "length": 14,
+        "width": [[0, 1], [1, 0.15]],
+        "color": [[0, [1, 1, 1, 1]], [0.5, [1, 0.6, 0.2, 0.7]], [1, [1, 0.2, 0.05, 0]]]
+      }
+    }
+  ]
+}

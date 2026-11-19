@@ -175,6 +175,15 @@ void Emitter::apply(const EmitterDef &def)
     particles_.set_max(def_.max_particles);
     children_.set_max(def_.max_particles);
     deaths_.set_max(def_.max_particles);
+    def_.trail.length = std::min<size_t>(def_.trail.length, 256);
+    trails_.resize(def_.trail.length ? particles_.size() : 0); // (the pool may have shrunk)
+    for (std::vector<Vec3> &t : trails_)
+    {
+        if (t.size() > def_.trail.length)
+        { // (shorter now: its oldest points go)
+            t.erase(t.begin(), t.end() - static_cast<ptrdiff_t>(def_.trail.length));
+        }
+    }
     float len = length(def_.direction);
     def_.direction = len > 0 ? def_.direction * (1 / len) : Vec3 { 0, 1, 0 };
     def_.texture.columns = std::max<uint16_t>(def_.texture.columns, 1);
@@ -202,6 +211,7 @@ void Emitter::reset(bool reseed)
     particles_.clear();
     children_.clear();
     deaths_.clear();
+    trails_.clear();
     time_ = 0;
     debt_ = 0;
     emitting_ = true;
@@ -218,6 +228,7 @@ void Emitter::jumped(const Particle &parent)
         carry(particles_, turn, parent);
         carry(children_, turn, parent);
         carry(deaths_, turn, parent);
+        carry_trails(turn, parent);
     }
     prev_position_ = parent.position;
     prev_orientation_ = parent.orientation;
@@ -306,6 +317,21 @@ void Emitter::spawn(const Particle &parent, Vec3 origin, float age, size_t *syst
         hold_flat(p);
     }
     *particles_.spawn() = p;
+    if (def_.trail.length)
+    {
+        trails_.push_back({ p.position });
+    }
+}
+
+void Emitter::carry_trails(Quat turn, const Particle &parent)
+{
+    for (std::vector<Vec3> &t : trails_)
+    {
+        for (Vec3 &at : t)
+        {
+            at = parent.position + rotate(turn, at - prev_position_);
+        }
+    }
 }
 
 void Emitter::died(const Particle &p, size_t *systems_left)
@@ -378,10 +404,24 @@ void Emitter::live(
                 dead = item.state() == ParticleSystem::State::Ended;
             }
         }
-        else if (def_.texture.frames == Frames::OverLife && frames_ > 1)
+        else
         {
-            float t = p.age / p.lifetime;
-            p.frame = static_cast<uint16_t>(std::min(frames_ - 1, static_cast<int>(t * frames_)));
+            if (def_.texture.frames == Frames::OverLife && frames_ > 1)
+            {
+                float t = p.age / p.lifetime;
+                p.frame
+                    = static_cast<uint16_t>(std::min(frames_ - 1, static_cast<int>(t * frames_)));
+            }
+            if (!trails_.empty())
+            { // (where it is now, the newest point; the oldest goes past its length)
+                std::vector<Vec3> &t = trails_[i];
+                if (t.size() >= def_.trail.length)
+                {
+                    t.erase(t.begin(),
+                        t.begin() + static_cast<ptrdiff_t>(t.size() + 1 - def_.trail.length));
+                }
+                t.push_back(p.position);
+            }
         }
         if (dead)
         {
@@ -394,6 +434,17 @@ void Emitter::live(
             }
             died(p, systems_left);
             c.kill(i);
+            if constexpr (std::is_same_v<T, Particle>)
+            {
+                if (!trails_.empty())
+                { // (as the collection does: the last one into its place)
+                    if (i + 1 != trails_.size())
+                    {
+                        trails_[i] = std::move(trails_.back());
+                    }
+                    trails_.pop_back();
+                }
+            }
         }
         else
         {
@@ -416,6 +467,7 @@ void Emitter::update(const Particle &parent, float dt, size_t *systems_left)
         carry(particles_, turn, parent);
         carry(children_, turn, parent);
         carry(deaths_, turn, parent);
+        carry_trails(turn, parent);
     }
     // (the ones started below begin next update, as a child does)
     for (size_t i = 0; i < deaths_.size();)

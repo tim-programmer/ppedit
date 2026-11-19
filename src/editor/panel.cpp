@@ -939,6 +939,12 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity 
     color(rows, "color max", &e->color_max);
     rows.push_back(choice("space", &e->space, spaces));
     rows.push_back(number("max particles", &e->max_particles, 100, 0, 1e6f));
+    rows.push_back(number("trail points", &e->trail.length, 1, 0, 256)); // (a ribbon behind each)
+    if (e->trail.length)
+    {
+        ramp(rows, "trail width", &e->trail.width, 1);
+        ramp(rows, "trail color", &e->trail.color, 1);
+    }
     rows.push_back(div()
             .flex_row()
             .items_center()

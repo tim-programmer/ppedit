@@ -348,6 +348,11 @@ json emitter_to_json(const EmitterDef &e)
         { "blend", name_of(e.blend, blends) },
         { "facing", name_of(e.facing, facings) },
     };
+    if (e.trail.length)
+    {
+        j["trail"] = { { "length", e.trail.length }, { "width", e.trail.width },
+            { "color", e.trail.color } };
+    }
     if (!e.child_system.empty())
     {
         j["child_system"] = system_to_json(e.child_system[0]);
@@ -412,6 +417,24 @@ EmitterDef emitter_from_json(const json &j, int depth)
         get(t, "columns", e.texture.columns);
         get(t, "rows", e.texture.rows);
         get(t, "frames", e.texture.frames, frame_modes);
+    }
+    if (j.contains("trail"))
+    {
+        try
+        {
+            const json &t = j["trail"];
+            get(t, "length", e.trail.length);
+            if (e.trail.length > 256)
+            {
+                throw std::runtime_error("length: up to 256 points");
+            }
+            get(t, "width", e.trail.width);
+            get(t, "color", e.trail.color);
+        }
+        catch (const std::exception &ex)
+        {
+            throw std::runtime_error("trail." + std::string(ex.what()));
+        }
     }
     get(j, "blend", e.blend, blends);
     get(j, "facing", e.facing, facings);

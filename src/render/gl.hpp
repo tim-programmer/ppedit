@@ -32,6 +32,7 @@ enum : unsigned
     ARRAY_BUFFER = 0x8892,
     STREAM_DRAW = 0x88E0,
     TRIANGLE_STRIP = 0x0005,
+    TRIANGLES = 0x0004,
     VERTEX_SHADER = 0x8B31,
     FRAGMENT_SHADER = 0x8B30,
     COMPILE_STATUS = 0x8B81,
@@ -78,6 +79,7 @@ enum : unsigned
     X(void, VertexAttribIPointer, unsigned, int, unsigned, int, const void *)                      \
     X(void, VertexAttribDivisor, unsigned, unsigned)                                               \
     X(void, DrawArraysInstanced, unsigned, int, int, int)                                          \
+    X(void, DrawArrays, unsigned, int, int)                                                        \
     X(void, GenTextures, int, unsigned *)                                                          \
     X(void, BindTexture, unsigned, unsigned)                                                       \
     X(void, ActiveTexture, unsigned)                                                               \

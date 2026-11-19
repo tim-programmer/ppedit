@@ -72,6 +72,17 @@ struct Burst
     size_t count = 0;
 };
 
+// A ribbon behind each particle (not behind a child system): its last `length` positions, one an
+// update, drawn as a strip facing the camera. Along it (0 at the particle, 1 at the tail) its width
+// is the particle's size times `width`, its color the particle's times `color`. Empty ramps: the
+// full width, fading out to the tail.
+struct Trail
+{
+    size_t      length = 0; // points kept; 0: no trail
+    Ramp<float> width;
+    Ramp<Color> color;
+};
+
 struct EmitterDef
 {
     Shape              shape = Shape::Point;
@@ -102,6 +113,7 @@ struct EmitterDef
     // Not for particles a stop clears. It never loops.
     std::vector<ParticleSystemDef> on_death;
     float                          on_death_inherit = 0;
+    Trail                          trail;
     Texture                        texture;
     Blend                          blend = Blend::Additive;
     Facing                         facing = Facing::Camera;
@@ -154,12 +166,15 @@ public:
     std::span<const Particle>       particles() const { return particles_.items(); }
     std::span<const ParticleSystem> children() const;
     std::span<const ParticleSystem> death_systems() const; // started by on_death
-    const EmitterDef               &def() const { return def_; }
+    // Each particle's trail, oldest point first (its i-th is particles()[i]'s); empty: none.
+    std::span<const std::vector<Vec3>> trails() const { return trails_; }
+    const EmitterDef                  &def() const { return def_; }
 
 private:
     void spawn(const Particle &parent, Vec3 origin, float age, size_t *systems_left);
     void died(const Particle &p, size_t *systems_left); // starts its on_death system there
     template <class T> void carry(ParticleCollection<T> &c, Quat turn, const Particle &parent);
+    void                    carry_trails(Quat turn, const Particle &parent);
     template <class T>
     void live(
         ParticleCollection<T> &c, std::span<const Particle> all, float dt, size_t *systems_left);
@@ -171,6 +186,7 @@ private:
     ParticleCollection<ParticleSystem>     children_;
     ParticleCollection<ParticleSystem>     deaths_;    // (apart: the renderer groups by definition)
     std::vector<Particle>                  bases_;     // the children, as particles, for begin()
+    std::vector<std::vector<Vec3>>         trails_;    // with particles_, index for index
     std::vector<Vec3>                      mesh_;      // corners, 3 a triangle
     std::vector<float>                     mesh_area_; // running total of the triangles' areas
     std::vector<std::unique_ptr<Affector>> affectors_;

@@ -591,6 +591,10 @@ GodotScene godot_scene(
         {
             left.push_back("its on-death system");
         }
+        if (e.trail.length)
+        {
+            left.push_back("its ribbon trail");
+        }
         nodes += node;
         for (const std::string &l : left)
         {

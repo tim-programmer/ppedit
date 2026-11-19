@@ -287,8 +287,8 @@ OpenGL only: no Vulkan path, and the prototype's CPU splat renderer is dropped.
 | Purple particles over the creature | mesh slot refilled every frame, local space, short lives, sideways velocity |
 | Creature solidifies | the game's own shader, not ours |
 
-Not covered on purpose: trails as ribbons (a connected strip behind a particle). Dense world-space
-particles placed along the path draw the wand's trail well enough.
+Not covered at first: trails as ribbons (a connected strip behind a particle); dense world-space
+particles placed along the path draw the wand's trail well enough. Ribbons came later (step 25).
 
 ## Implementation plan
 
@@ -502,6 +502,13 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
     updates, drawn as one strip per particle, its width and color over its length. Tests, on
     step 2's emitter: a trail keeps at most its length of points, its points follow the
     particle's path; the strip is checked in the editor with a probe and step 20's capture.
+    Built as `EmitterDef::trail` (length up to 256 points, width and color ramps over the strip;
+    empty ramps: full width, fading out) on plain particles, not child systems. The points are
+    kept beside the particles, index for index (a kill moves them as it moves the particle), and
+    move with the parent in local space. The renderer builds each emitter's ribbons on the CPU as
+    camera-facing triangles, soft across their width, in one call with the particles' blend, the
+    head reaching to where the particle is drawn. The Godot export reports them as not carried.
+    Example: `ribbon_sparks`.
 
 Not planned: Vulkan, other camera axes, batched `apply`. Each waits for a need.
 
