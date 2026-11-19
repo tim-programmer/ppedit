@@ -432,6 +432,9 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
     rate ramp, or the system's duration), each linked effect as a clip where it starts (time and
     end links placed, event links shown at the moment they fired). Clicking a time seeks
     (step 17). Checked with a probe: the clips match the definitions; a click seeks.
+    An end link is placed at the duration plus the longest particle life (when it ends, about); a
+    burst is a mark; a looping linked effect shows one round. A seek replays no events, so it
+    clears the event clips.
 20. **Frame capture, spritesheet and GIF export.** The editor renders the effect off screen, frame
     by frame at a chosen size and rate (fixed updates, seeded: step 17), from the current camera,
     on a transparent or a solid background. Exported as a PNG grid with a JSON frame list, or as

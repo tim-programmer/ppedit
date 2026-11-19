@@ -78,6 +78,17 @@ struct Editor
         restart();
     }
 
+    // The timeline under the viewport (step 19): a row for each emitter of the opened effect
+    // and each of its links, with spans in seconds (a burst is a span of 0).
+    struct Row
+    {
+        std::string                          label;
+        std::vector<std::pair<float, float>> spans;
+    };
+    std::vector<Row> timeline(float &length) const;   // and the seconds it shows, from 0
+    std::vector<std::pair<std::string, float>> fired; // events triggered since it began, and when
+    float view_w = 0; // the viewport's width, logical px (the timeline is as wide)
+
     void           init(const gp_gpu *gpu);
     void           destroy();
     uint64_t       draw(const gp_custom_frame *f);

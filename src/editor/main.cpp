@@ -115,6 +115,7 @@ void Editor::restart()
     effect->set_seed_lock(seed_lock);
     start_motion();
     play_time = 0;
+    fired.clear();
 }
 
 void Editor::seek(float t)
@@ -123,6 +124,7 @@ void Editor::seek(float t)
         && (effect->running().front().system->state() == pp::ParticleSystem::State::Paused
             || effect->running().front().system->state() == pp::ParticleSystem::State::Stopped);
     effect->begin();
+    fired.clear(); // (a seek replays no events)
     start_motion();
     effect->advance(t, [this](float dt) { move(dt); });
     if (hold)
@@ -309,6 +311,7 @@ void Editor::destroy()
 uint64_t Editor::draw(const gp_custom_frame *f)
 {
     uint64_t out = 0;
+    view_w = f->width;
     if (renderer)
     {
         if (tw != f->px_width || th != f->px_height)
@@ -387,6 +390,141 @@ static void view_wheel(void *self, gp_ctx *, const gp_wheel_event *ev, void *)
     }
 }
 
+std::vector<Editor::Row> Editor::timeline(float &length) const
+{
+    std::vector<Row> rows;
+    float            d = std::max(def.duration, pp::FixedStep::dt);
+    float            life = 0; // its particles' longest: the end link fires when they are gone
+    length = d;
+    for (size_t i = 0; i < def.emitters.size(); i++)
+    {
+        const pp::EmitterDef &e = def.emitters[i];
+        Row                   r { "emitter " + std::to_string(i + 1), { } };
+        float                 start = e.start_delay;
+        life = std::max(life, e.life.max);
+        // it emits from its delay to the end of its rate ramp (or on, if the ramp ends above 0)
+        float end = e.rate_ramp.empty() || e.rate_ramp.stops.back().value > 0
+            ? d
+            : std::min(d, e.rate_ramp.stops.back().at);
+        if ((e.rate > 0 || !e.rate_ramp.empty()) && end > start)
+        {
+            r.spans.push_back({ start, end });
+        }
+        for (const pp::Burst &b : e.bursts)
+        {
+            if (start + b.time < d)
+            {
+                r.spans.push_back({ start + b.time, start + b.time });
+            }
+        }
+        rows.push_back(std::move(r));
+    }
+    for (const pp::Link &l : def.links)
+    {
+        std::string name = std::filesystem::path(l.start).stem().string();
+        Row r { l.when == pp::Link::When::Event ? name + " (" + l.event + "!)" : name, { } };
+        std::vector<float> starts;
+        if (l.when == pp::Link::When::Time)
+        {
+            starts = { l.time };
+        }
+        else if (l.when == pp::Link::When::End && !def.loop)
+        {
+            starts = { d + life };
+        }
+        for (const auto &[event, t] : fired)
+        {
+            if (l.when == pp::Link::When::Event && event == l.event)
+            {
+                starts.push_back(t);
+            }
+        }
+        const pp::ParticleSystemDef *linked = library.find(pp::Library::key(l.start));
+        float span = !linked ? 0 : linked->loop ? INFINITY : linked->duration;
+        for (float s : starts)
+        {
+            r.spans.push_back({ s, s + span });
+            length = std::max(
+                length, s + (linked ? linked->duration : 0)); // (a loop: one round shown)
+        }
+        rows.push_back(std::move(r));
+    }
+    return rows;
+}
+
+// Under the viewport: the rows, a ruler of seconds and the playhead; a click or drag seeks.
+static Element timeline_view(const Editor &ed)
+{
+    constexpr float          LABEL_W = 130, ROW_H = 14, GAP = 4;
+    float                    length = 0;
+    std::vector<Editor::Row> rows = ed.timeline(length);
+    float track = std::max(ed.view_w - LABEL_W - 2 * 8 - 8, 40.f); // (its padding, the gap)
+    float px = track / length;
+    std::vector<Element> labels, tracks;
+    // the ruler: a tick every step, fewer than about ten
+    float   raw = length / 10, ten = std::pow(10.f, std::floor(std::log10(raw)));
+    float   step = ten * (raw <= ten ? 1 : raw <= 2 * ten ? 2 : raw <= 5 * ten ? 5 : 10);
+    Element ruler = div().w(track).h(ROW_H).relative();
+    for (int k = 0; k * step <= length + 1e-4f && k * step * px < track - 16;
+        k++) // (room for its text)
+    {
+        ruler = std::move(ruler).child(text(gp_fmt("%g", k * step))
+                .absolute()
+                .left(k * step * px + 2)
+                .top(0)
+                .text_size(10)
+                .text_color(SUBTEXT));
+    }
+    labels.push_back(text("seconds").h(ROW_H).text_size(11).text_color(SUBTEXT));
+    tracks.push_back(std::move(ruler));
+    for (size_t i = 0; i < rows.size(); i++)
+    {
+        bool    link = i >= ed.def.emitters.size();
+        Element row = div().w(track).h(ROW_H).relative().rounded(3).bg(BASE);
+        for (const auto &[a, b] : rows[i].spans)
+        {
+            float x = std::min(a, length) * px,
+                  w = std::max((std::min(b, length) - std::min(a, length)) * px, 3.f);
+            row = std::move(row).child(div()
+                    .absolute()
+                    .left(std::min(x, track - 3))
+                    .top(0)
+                    .w(w)
+                    .h(ROW_H)
+                    .rounded(3)
+                    .bg(link ? rgb(0xa6e3a1) : ACCENT));
+        }
+        labels.push_back(text(rows[i].label.c_str()).h(ROW_H).text_size(11).text_color(TEXT));
+        tracks.push_back(std::move(row));
+    }
+    float t = ed.def.loop ? std::fmod(ed.play_time, std::max(ed.def.duration, pp::FixedStep::dt))
+                          : std::min(ed.play_time, length);
+    auto  seek_to = [track, length](Editor &self, Ctx cx, const gp_mouse_event &ev)
+    {
+        self.seek(std::clamp(ev.local.x / track, 0.f, 1.f) * length);
+        cx.notify();
+    };
+    return div()
+        .flex_row()
+        .gap(8)
+        .p(8)
+        .rounded(8)
+        .bg(SURFACE)
+        .max_h(170)
+        .overflow_y_scroll()
+        .child(div().w(LABEL_W).flex_col().gap(GAP).children(labels))
+        .child(div()
+                .w(track)
+                .flex_col()
+                .gap(GAP)
+                .relative()
+                .cursor_pointer()
+                .on_mouse_down(seek_to)
+                .on_drag(seek_to)
+                .children(tracks)
+                .child(div().absolute().left(t * px).top(0).w(2).h_full().bg(RED)));
+}
+
 Element Editor::render(Ctx)
 {
     static const char *names[] = { "running", "paused", "stopped", "finishing", "ended" };
@@ -412,15 +550,11 @@ Element Editor::render(Ctx)
                     bool again = was == State::Ended
                         && (fn == &pp::Effect::run || fn == &pp::Effect::step);
                     (self.effect.get()->*fn)();
-                    if (again)
-                    {
-                        self.start_motion();
-                        self.play_time = 0;
-                    }
-                    if (fn == &pp::Effect::stop)
+                    if (again || fn == &pp::Effect::stop)
                     {
                         self.start_motion(); // (the first effect, made again)
                         self.play_time = 0;
+                        self.fired.clear();
                     }
                     if (steps)
                     {
@@ -488,7 +622,14 @@ Element Editor::render(Ctx)
                         std::vector<std::string> now = self.library.events();
                         if (i < now.size())
                         {
+                            size_t before = self.effect->running().size();
                             self.effect->trigger(now[i]);
+                            if (self.effect->running().size() > before) // (it started something)
+                            { // at the time the timeline shows: a loop's goes round
+                                float d = std::max(self.def.duration, pp::FixedStep::dt);
+                                self.fired.push_back(
+                                    { now[i], self.def.loop ? std::fmod(self.play_time, d) : self.play_time });
+                            }
                         }
                         cx.notify();
                     })
@@ -586,8 +727,13 @@ Element Editor::render(Ctx)
         .bg(BASE)
         .text_color(TEXT)
         .child(raw(gp_child_view_cached(panel)))
-        .child(
-            div().flex_1().flex_col().gap(12).child(std::move(toolbar)).child(std::move(viewport)));
+        .child(div()
+                .flex_1()
+                .flex_col()
+                .gap(12)
+                .child(std::move(toolbar))
+                .child(std::move(viewport))
+                .child(timeline_view(*this)));
 }
 
 // Each frame: the simulation advances, the viewport draws again, the status line changes. The
