@@ -1,0 +1,10 @@
+fire_impact in Godot: not carried, or only about:
+- emitter 2: drag (as damping: a steady slowing, about as much at its start speed)
+- emitter 2: collide
+- emitter 2: velocity facing (turned along it, not stretched)
+- emitter 3: rate ramp (its highest rate, held)
+- emitter 3: its end: it emits until the game turns `emitting` off
+- emitter 3: mesh shape: no mesh for slot "target", a box instead
+- emitter 4: rate ramp (its highest rate, held)
+- emitter 4: its end: it emits until the game turns `emitting` off
+- emitter 4: turbulence

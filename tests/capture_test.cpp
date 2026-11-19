@@ -1,6 +1,8 @@
 // Capture and export (DESIGN.md, step 20), on a hidden window's GL 3.3 context. Without a display
 // it reports itself skipped (77).
 #include "capture.hpp"
+#include "godot_scene.hpp"
+#include "io.hpp"
 
 #include <SDL3/SDL.h>
 #include <nlohmann/json.hpp>
@@ -9,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -95,18 +98,86 @@ int main(int argc, char **argv)
 {
     std::string out = argc > 1 ? argv[1] : ".";
     std::string fixtures = argc > 2 ? argv[2] : "tests/fixtures";
+    std::string examples = argc > 3 ? argv[3] : "examples/effects";
+    auto        read = [](const std::string &p)
+    {
+        std::ifstream in(p, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+
+    { // Godot, native (step 22): the step 12 and 13 examples as scenes, as their golden files
+        std::filesystem::create_directories(out + "/godot");
+        for (const char *name : { "wand_sparks", "firebolt", "fire_impact", "summon",
+                 "firework_rocket", "firework_burst", "lightning_charge", "lightning_strike",
+                 "portal_open", "portal_idle", "beacon_blue" })
+        {
+            pp::ParticleSystemDef def;
+            std::string           error;
+            CHECK(pp::load(examples + "/" + name + ".json", def, error));
+            std::string tscn = out + "/godot/" + name + ".tscn";
+            CHECK(pp::write_godot_scene(def, { }, tscn, error));
+            std::string golden = fixtures + "/godot/" + name;
+            bool        same = read(tscn) == read(golden + ".tscn")
+                && read(out + "/godot/" + name + ".report.txt") == read(golden + ".report.txt");
+            if (!same)
+            {
+                std::fprintf(stderr, "  %s differs from its golden files\n", name);
+            }
+            CHECK(same);
+        }
+        // a mesh slot without a mesh is a box, and the report says so; a mesh gives points
+        pp::ParticleSystemDef def;
+        def.emitters = { pp::EmitterDef { } };
+        def.emitters[0].shape = pp::Shape::Mesh;
+        pp::GodotScene none = pp::godot_scene(def, "m", { });
+        CHECK(none.scene.find("emission_shape = 3") != std::string::npos);
+        CHECK(none.report.find("no mesh for slot \"mesh\"") != std::string::npos);
+        std::vector<pp::Vec3> tri = { { 0, 0, 0 }, { 10, 0, 0 }, { 0, 10, 0 } };
+        pp::GodotScene        meshed = pp::godot_scene(def, "m", { { "mesh", tri } });
+        CHECK(meshed.scene.find("emission_shape = 4") != std::string::npos
+            && meshed.scene.find("emission_point_count = 512") != std::string::npos);
+        // zero emitters: an empty scene; a negative rate: no node, said; huge: held to its pool;
+        // nested child systems: left out, said
+        pp::GodotScene empty = pp::godot_scene(pp::ParticleSystemDef { }, "e", { });
+        CHECK(empty.scene.find("GPUParticles") == std::string::npos
+            && empty.report.find("all of it carried") != std::string::npos);
+        def.emitters[0] = pp::EmitterDef { };
+        def.emitters[0].rate = -5;
+        CHECK(pp::godot_scene(def, "n", { }).report.find("emits nothing") != std::string::npos);
+        def.emitters[0].rate = 1e9f;
+        CHECK(pp::godot_scene(def, "h", { }).scene.find("amount = 1000\n") != std::string::npos);
+        def.emitters[0].child_system = { def };
+        CHECK(pp::godot_scene(def, "c", { }).report.find("child systems") != std::string::npos);
+        // a burst bigger than its pool is held to it, and said
+        def.emitters[0] = pp::EmitterDef { };
+        def.emitters[0].rate = 0;
+        def.emitters[0].bursts = { { 0, 5000 } };
+        pp::GodotScene held = pp::godot_scene(def, "b", { });
+        CHECK(held.scene.find("amount = 1000\n") != std::string::npos
+            && held.report.find("held to its pool of 1000") != std::string::npos);
+        // a mesh with no area: a box, said
+        def.emitters[0].shape = pp::Shape::Mesh;
+        std::vector<pp::Vec3> line = { { 0, 0, 0 }, { 1, 0, 0 }, { 2, 0, 0 } };
+        CHECK(pp::godot_scene(def, "a", { { "mesh", line } }).report.find("no area")
+            != std::string::npos);
+        // two textures of one name: both kept, the second numbered; a missing one is said
+        def.emitters = { pp::EmitterDef { }, pp::EmitterDef { } };
+        def.emitters[0].texture.path = examples + "/../textures/smoke.png";
+        def.emitters[1].texture.path = out + "/elsewhere/smoke.png";
+        pp::GodotScene twins = pp::godot_scene(def, "t", { });
+        CHECK(twins.textures.size() == 2 && twins.textures[1].second == "smoke_2.png");
+        std::string error;
+        CHECK(pp::write_godot_scene(def, { }, out + "/godot/twins.tscn", error));
+        CHECK(read(out + "/godot/twins.report.txt").find("elsewhere/smoke.png: not found")
+            != std::string::npos);
+        CHECK(!pp::write_godot_scene(def, { }, out + "/godot/x.tres", error));
+    }
 
     { // Godot (step 21), needing no GL: a small fixed capture's SpriteFrames, as the golden file
         pp::Captured three { 4, 2, 12.5f,
             std::vector<std::vector<uint8_t>>(3, std::vector<uint8_t>(4 * 2 * 4, 255)) };
         std::string  error;
         CHECK(pp::write_godot(three, true, out + "/godot_sprite_frames.tres", error));
-        auto read = [](const std::string &p)
-        {
-            std::ifstream in(p, std::ios::binary);
-            return std::string(
-                (std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        };
         std::string written = read(out + "/godot_sprite_frames.tres");
         CHECK(!written.empty() && written == read(fixtures + "/godot_sprite_frames.tres"));
         CHECK(std::ifstream(out + "/godot_sprite_frames.png").good());

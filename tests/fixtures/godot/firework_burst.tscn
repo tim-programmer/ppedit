@@ -1,0 +1,64 @@
+[gd_scene load_steps=10 format=3]
+
+[sub_resource type="Curve" id="Curve_0"]
+max_value = 260.0
+_data = [Vector2(0, 120), 0.0, 140.0, 0, 1, Vector2(1, 260), 140.0, 0.0, 1, 0]
+point_count = 2
+
+[sub_resource type="CurveTexture" id="CurveTexture_0"]
+curve = SubResource("Curve_0")
+
+[sub_resource type="Gradient" id="Gradient_0"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(1, 0.949999988, 0.850000024, 1, 1, 0.600000024, 0.300000012, 0)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_0"]
+gradient = SubResource("Gradient_0")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_0"]
+direction = Vector3(0, 1, 0)
+spread = 0.0
+initial_velocity_min = 0.0
+initial_velocity_max = 0.0
+inherit_velocity_ratio = 1.0
+gravity = Vector3(0, 0, 0)
+scale_min = 1.0
+scale_max = 1.0
+scale_curve = SubResource("CurveTexture_0")
+color_ramp = SubResource("GradientTexture1D_0")
+
+[sub_resource type="Gradient" id="Gradient_1"]
+colors = PackedColorArray(1, 1, 1, 1, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_0"]
+gradient = SubResource("Gradient_1")
+width = 64
+height = 64
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(0.5, 0)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_0"]
+transparency = 1
+blend_mode = 1
+shading_mode = 0
+vertex_color_use_as_albedo = true
+albedo_texture = SubResource("GradientTexture2D_0")
+billboard_mode = 3
+billboard_keep_scale = true
+
+[sub_resource type="QuadMesh" id="QuadMesh_0"]
+material = SubResource("StandardMaterial3D_0")
+
+
+[node name="firework_burst" type="Node3D"]
+
+[node name="emitter_1" type="GPUParticles3D" parent="."]
+amount = 1
+lifetime = 0.200000003
+one_shot = true
+explosiveness = 1.0
+local_coords = false
+visibility_aabb = AABB(-10, -10, -10, 20, 20, 20)
+process_material = SubResource("ParticleProcessMaterial_0")
+draw_pass_1 = SubResource("QuadMesh_0")

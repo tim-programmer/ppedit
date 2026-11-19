@@ -1,0 +1,4 @@
+firework_rocket in Godot: not carried, or only about:
+- links (the chain): this effect only
+- emitter 1: emits child systems: not carried, left out
+- emitter 2: velocity facing (turned along it, not stretched)

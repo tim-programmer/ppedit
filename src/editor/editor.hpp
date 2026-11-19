@@ -175,6 +175,7 @@ struct Panel
     void set_texture(
         gpuic::Ctx cx, const std::vector<Down> &at, size_t index, const std::string &file);
     void show(bool ok, const std::string &message, gpuic::Ctx cx); // the status line
+    void export_scene(gpuic::Ctx cx, const std::string &file); // native Godot particles (step 22)
     // Where a dialog for this kind of file ("effects", "meshes", "textures") starts: the folder
     // the last one chose in, if it is still there, else the effects folder, Documents or home.
     std::string dialog_start(const char *kind) const;

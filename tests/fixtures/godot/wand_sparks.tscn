@@ -1,0 +1,112 @@
+[gd_scene load_steps=17 format=3]
+
+[sub_resource type="Curve" id="Curve_0"]
+max_value = 4.0
+_data = [Vector2(0, 4), 0.0, -3.0, 0, 1, Vector2(1, 1), -3.0, 0.0, 1, 0]
+point_count = 2
+
+[sub_resource type="CurveTexture" id="CurveTexture_0"]
+curve = SubResource("Curve_0")
+
+[sub_resource type="Gradient" id="Gradient_0"]
+offsets = PackedFloat32Array(0, 0.5, 1)
+colors = PackedColorArray(1, 0.949999988, 0.699999988, 1, 1, 0.600000024, 0.200000003, 0.899999976, 1, 0.300000012, 0.0500000007, 0)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_0"]
+gradient = SubResource("Gradient_0")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_0"]
+lifetime_randomness = 0.571428537
+direction = Vector3(0, 1, 0)
+spread = 180.0
+initial_velocity_min = 40.0
+initial_velocity_max = 140.0
+inherit_velocity_ratio = 0.300000012
+gravity = Vector3(0, -320, 0)
+damping_min = 135.0
+damping_max = 135.0
+scale_min = 1.0
+scale_max = 1.0
+scale_curve = SubResource("CurveTexture_0")
+color_ramp = SubResource("GradientTexture1D_0")
+
+[sub_resource type="Gradient" id="Gradient_1"]
+colors = PackedColorArray(1, 1, 1, 1, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_0"]
+gradient = SubResource("Gradient_1")
+width = 64
+height = 64
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(0.5, 0)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_0"]
+transparency = 1
+blend_mode = 1
+shading_mode = 0
+vertex_color_use_as_albedo = true
+albedo_texture = SubResource("GradientTexture2D_0")
+
+[sub_resource type="QuadMesh" id="QuadMesh_0"]
+material = SubResource("StandardMaterial3D_0")
+
+[sub_resource type="Curve" id="Curve_1"]
+max_value = 14.0
+_data = [Vector2(0, 7), 0.0, 7.0, 0, 1, Vector2(1, 14), 7.0, 0.0, 1, 0]
+point_count = 2
+
+[sub_resource type="CurveTexture" id="CurveTexture_1"]
+curve = SubResource("Curve_1")
+
+[sub_resource type="Gradient" id="Gradient_2"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.600000024, 0.75, 1, 0.219999999, 0.400000006, 0.5, 1, 0)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_1"]
+gradient = SubResource("Gradient_2")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_1"]
+lifetime_randomness = 0.307692289
+direction = Vector3(0, 1, 0)
+spread = 180.0
+initial_velocity_min = 0.0
+initial_velocity_max = 6.0
+inherit_velocity_ratio = 0.0
+gravity = Vector3(0, 0, 0)
+scale_min = 1.0
+scale_max = 1.0
+scale_curve = SubResource("CurveTexture_1")
+color_ramp = SubResource("GradientTexture1D_1")
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_1"]
+transparency = 1
+blend_mode = 1
+shading_mode = 0
+vertex_color_use_as_albedo = true
+albedo_texture = SubResource("GradientTexture2D_0")
+billboard_mode = 3
+billboard_keep_scale = true
+
+[sub_resource type="QuadMesh" id="QuadMesh_1"]
+material = SubResource("StandardMaterial3D_1")
+
+
+[node name="wand_sparks" type="Node3D"]
+
+[node name="emitter_1" type="GPUParticles3D" parent="."]
+amount = 98
+lifetime = 0.699999988
+local_coords = false
+transform_align = 3
+visibility_aabb = AABB(-180, -180, -180, 360, 360, 360)
+process_material = SubResource("ParticleProcessMaterial_0")
+draw_pass_1 = SubResource("QuadMesh_0")
+
+[node name="emitter_2" type="GPUParticles3D" parent="."]
+amount = 286
+lifetime = 1.29999995
+local_coords = false
+visibility_aabb = AABB(-11, -11, -11, 22, 22, 22)
+process_material = SubResource("ParticleProcessMaterial_1")
+draw_pass_1 = SubResource("QuadMesh_1")

@@ -470,6 +470,13 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
     ramps, the flat fan, child systems, meshes filled at run time. Tests: for the step 12 and 13
     examples, the scene text has the expected nodes and values (golden files, as step 21's); the
     report names what was left out.
+    Built as `godot_scene` / `write_godot_scene` (in `ppcapture`; the panel's "Godot particles..."
+    button). The editor keeps no mesh file, only the imported mesh: it fills every slot, as in the
+    preview, and goes into the scene as 512 emission points (with normals, along the normal), so
+    no mesh file is asked for. Rate ramps hold their highest rate; drag and wind become damping
+    (a steady slowing, set from the mean start speed) and gravity: both reported as about. The
+    textures are copied beside the scene. The golden files were loaded in Godot 4.7 (headless,
+    every node and value as written) and rendered once.
 23. **Example browser.** The editor lists `examples/effects/` (and the effects folder) with a
     thumbnail each (step 20's capture, cached beside the file); a click opens it. Checked with a
     probe: the list matches the folder; a click loads the effect.

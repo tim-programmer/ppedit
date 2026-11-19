@@ -1,0 +1,4 @@
+wand_sparks in Godot: not carried, or only about:
+- links (the chain): this effect only
+- emitter 1: drag (as damping: a steady slowing, about as much at its start speed)
+- emitter 1: velocity facing (turned along it, not stretched)

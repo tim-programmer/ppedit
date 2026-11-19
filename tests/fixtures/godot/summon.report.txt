@@ -1,0 +1,11 @@
+summon in Godot: not carried, or only about:
+- emitter 2: rate ramp (its highest rate, held)
+- emitter 2: start delay
+- emitter 2: its end: it emits until the game turns `emitting` off
+- emitter 3: rate ramp (its highest rate, held)
+- emitter 3: its end: it emits until the game turns `emitting` off
+- emitter 4: rate ramp (its highest rate, held)
+- emitter 4: start delay
+- emitter 4: its end: it emits until the game turns `emitting` off
+- emitter 4: mesh shape: no mesh for slot "creature", a box instead
+- emitter 4: turbulence

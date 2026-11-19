@@ -1,0 +1,3 @@
+firework_burst in Godot: not carried, or only about:
+- links (the chain): this effect only
+- emitter 2: emits child systems: not carried, left out

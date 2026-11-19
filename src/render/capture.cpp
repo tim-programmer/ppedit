@@ -1,5 +1,7 @@
 #include "capture.hpp"
 
+#include "godot_text.hpp"
+
 #include <gif.h>
 #include <nlohmann/json.hpp>
 #include <png.h>
@@ -254,30 +256,6 @@ bool write_gif(const Captured &f, Color bg, const std::string &path, std::string
         return fail(error, "cannot write " + path);
     }
     return true;
-}
-
-// A string's characters inside Godot's double quotes.
-static std::string godot_quoted(const std::string &s)
-{
-    std::string out;
-    for (char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            out += '\\';
-        }
-        out += c;
-    }
-    return out;
-}
-
-// A float as Godot writes one: always with a point ("12.0", "12.5").
-static std::string godot_float(float v)
-{
-    char text[32];
-    std::snprintf(text, sizeof text, "%.9g", static_cast<double>(v));
-    std::string s = text;
-    return s.find_first_of(".e") == std::string::npos ? s + ".0" : s;
 }
 
 bool write_godot(const Captured &f, bool loop, const std::string &tres_path, std::string &error)

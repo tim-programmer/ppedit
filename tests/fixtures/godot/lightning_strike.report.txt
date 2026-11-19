@@ -1,0 +1,5 @@
+lightning_strike in Godot: not carried, or only about:
+- links (the chain): this effect only
+- emitter 1: bursts at different times (one burst of all)
+- emitter 3: collide
+- emitter 3: velocity facing (turned along it, not stretched)

@@ -1,5 +1,6 @@
 // The definition panel: every field of the system, its emitters and their affectors.
 #include "editor.hpp"
+#include "godot_scene.hpp"
 #include "io.hpp"
 
 #include <algorithm>
@@ -134,6 +135,29 @@ pp::ParticleSystemDef *Panel::edited()
         d = &down[0];
     }
     return d;
+}
+
+void Panel::export_scene(Ctx cx, const std::string &file)
+{
+    std::filesystem::path path(file);
+    if (path.extension() != ".tscn")
+    {
+        path += ".tscn";
+    }
+    pp::MeshSlots meshes; // (the imported preview mesh fills every slot, as it does here)
+    if (!ed->mesh.empty())
+    {
+        for (const pp::EmitterDef &e : ed->def.emitters)
+        {
+            meshes[e.mesh_slot] = ed->mesh;
+        }
+    }
+    std::string err;
+    bool        ok = pp::write_godot_scene(ed->def, meshes, path.string(), err);
+    show(ok,
+        ok ? "exported " + path.string() + " (see its .report.txt for what Godot cannot do)"
+           : "Godot export: " + err,
+        cx);
 }
 
 void Panel::show(bool ok, const std::string &message, Ctx cx)
@@ -1435,6 +1459,30 @@ Element Panel::render(Ctx)
             .child(export_button("Export sheet...", Editor::ExportKind::Sheet))
             .child(export_button("Export GIF...", Editor::ExportKind::Gif))
             .child(export_button("Godot...", Editor::ExportKind::Godot)));
+    // native Godot particles: no capture, so written here; what Godot cannot do is in the report
+    rows.push_back(div().flex_row().gap(6).child(small_button("Godot particles...")
+            .on_click(
+                [](Panel &self, Ctx cx)
+                {
+                    std::string name = std::filesystem::path(self.ed->key).stem().string();
+                    std::string start = self.dialog_start("exports") + "/"
+                        + (name.empty() || name[0] == '(' ? "effect" : name) + ".tscn";
+                    cx.save_file_dialog({ { "Godot scene", "tscn" } }, start.c_str(),
+                        [](Panel &self, Ctx cx, const FileChoice &c)
+                        {
+                            if (c.error)
+                            {
+                                self.show(false, c.error, cx);
+                                return;
+                            }
+                            if (!c.count)
+                            {
+                                return;
+                            }
+                            self.remember("exports", c.paths[0]);
+                            self.export_scene(cx, c.paths[0]);
+                        });
+                })));
 
     if (path.empty())
     {

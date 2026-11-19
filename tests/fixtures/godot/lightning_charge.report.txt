@@ -1,0 +1,6 @@
+lightning_charge in Godot: not carried, or only about:
+- links (the chain): this effect only
+- emitter 1: rate ramp (its highest rate, held)
+- emitter 1: its end: it emits until the game turns `emitting` off
+- emitter 1: attractor
+- emitter 1: velocity facing (turned along it, not stretched)

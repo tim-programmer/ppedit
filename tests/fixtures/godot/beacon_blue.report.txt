@@ -1,0 +1,2 @@
+beacon_blue in Godot: not carried, or only about:
+- links (the chain): this effect only

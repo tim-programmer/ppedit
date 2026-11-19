@@ -61,7 +61,7 @@ target_link_libraries(pprender PUBLIC ppruntime)
 
 # Captures an effect to frames and writes them out (the editor's export): apart from pprender, so
 # a game that only draws needs no libpng.
-add_library(ppcapture STATIC src/render/capture.cpp)
+add_library(ppcapture STATIC src/render/capture.cpp src/render/godot_scene.cpp)
 target_include_directories(ppcapture PUBLIC src/render)
 target_include_directories(ppcapture SYSTEM PRIVATE ${gifh_SOURCE_DIR})
 target_link_libraries(ppcapture PUBLIC pprender PRIVATE PNG::PNG nlohmann_json::nlohmann_json)
@@ -88,6 +88,6 @@ if(BUILD_TESTING)
   target_link_libraries(capture_test PRIVATE ppcapture SDL3::SDL3 PNG::PNG
     nlohmann_json::nlohmann_json)
   add_test(NAME capture_test COMMAND capture_test ${CMAKE_CURRENT_BINARY_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures)
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures ${CMAKE_CURRENT_SOURCE_DIR}/examples/effects)
   set_tests_properties(capture_test PROPERTIES SKIP_RETURN_CODE 77)
 endif()
