@@ -251,6 +251,15 @@ int main(int argc, char **argv)
         }
         CHECK(opaque && solid.images[5][0] == 0 && solid.images[5][2] == 255);
 
+        // a start: its first frame is the moment it starts at (5 frames of 1/10 s in)
+        pp::CaptureSettings later = s;
+        later.start = 0.5f;
+        later.seconds = 0.1f;
+        pp::Captured at;
+        CHECK(run("once", later, at) && at.images.size() == 1 && at.images[0] == solid.images[5]);
+        later.start = -1; // (negative: from its start)
+        CHECK(run("once", later, at) && at.images[0] == solid.images[0]);
+
         // seed-locked: the same capture twice is the same
         pp::Captured again;
         CHECK(run("once", s, again) && again.images == solid.images);

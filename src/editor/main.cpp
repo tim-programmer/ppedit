@@ -316,6 +316,10 @@ uint64_t Editor::draw(const gp_custom_frame *f)
     {
         run_export(f);
     }
+    if (renderer && browsing)
+    {
+        make_thumbnail(f);
+    }
     if (renderer)
     {
         if (tw != f->px_width || th != f->px_height)
@@ -390,6 +394,116 @@ void Editor::run_export(const gp_custom_frame *f)
     export_status = ok
         ? "exported " + std::to_string(frames.images.size()) + " frames to " + path.string()
         : "export failed: " + err;
+}
+
+// A gp_image handle is generational: only {0, 0} is none (the first image has index 0).
+static bool has_image(gp_image i) { return i.index != 0 || i.generation != 0; }
+
+static std::filesystem::path thumb_path(const std::filesystem::path &effect)
+{
+    return effect.parent_path() / (effect.stem().string() + ".thumb.png");
+}
+
+void Editor::list_effects()
+{
+    namespace fs = std::filesystem;
+    for (Listed &l : listed)
+    {
+        if (has_image(l.thumb))
+        {
+            gp_image_release(app, l.thumb);
+        }
+    }
+    listed.clear();
+    for (const auto &[folder, example] :
+        { std::pair<std::string, bool> { PPEDIT_EXAMPLES, true }, { effects_folder, false } })
+    {
+        std::error_code       e;
+        std::vector<fs::path> files;
+        for (const fs::directory_entry &f : fs::directory_iterator(folder, e))
+        {
+            if (f.path().extension() == ".json")
+            {
+                files.push_back(f.path());
+            }
+        }
+        std::sort(files.begin(), files.end());
+        for (const fs::path &f : files)
+        {
+            Listed   l { f.string(), f.stem().string(), example };
+            fs::path thumb = thumb_path(f);
+            // (stale once it, or an effect it links to, is newer: a link may start in the picture)
+            pp::Library        lib;
+            std::string        err;
+            fs::file_time_type newest = fs::last_write_time(f, e);
+            if (lib.load(f.string(), err))
+            {
+                for (const std::string &k : lib.keys())
+                {
+                    newest = std::max(newest, fs::last_write_time(k, e));
+                }
+            }
+            if (fs::exists(thumb, e) && fs::last_write_time(thumb, e) >= newest)
+            { // (cached, and not older than the effect)
+                l.thumb = gp_image_load_file(app, thumb.string().c_str());
+                l.tried = has_image(l.thumb);
+            }
+            listed.push_back(std::move(l));
+        }
+    }
+}
+
+// One frame, partway in (its middle, or once it has settled, whichever is sooner), on the
+// viewport's background, from the editor's first camera.
+void Editor::make_thumbnail(const gp_custom_frame *f)
+{
+    constexpr uint32_t SIZE = 128;
+    for (Listed &l : listed)
+    {
+        if (l.tried)
+        {
+            continue;
+        }
+        l.tried = true; // (once: one that cannot be made is not tried every frame)
+        pp::Library lib;
+        std::string err;
+        if (!lib.load(l.path, err))
+        {
+            return;
+        }
+        std::string                  k = pp::Library::key(l.path);
+        const pp::ParticleSystemDef &d = *lib.find(k);
+        pp::CaptureSettings          s;
+        s.width = s.height = SIZE;
+        s.seconds = 1 / s.fps; // (one frame)
+        s.transparent = false;
+        s.start = std::min({ d.duration * 0.5f, pp::settle_time(d), 2.f });
+        pp::Camera   cam = d.flat ? flat_camera(0, 0, SIZE / 700.f, SIZE, SIZE)
+                                  : orbit_camera(0.5f, 0.35f, 650, 1);
+        pp::Captured c;
+        if (pp::capture(
+                *renderer, reinterpret_cast<pp::gl::GetProc>(f->gpu->gl_get_proc_address), lib, k,
+                cam, s, [this](const pp::EmitterDef &e) { return texture(e); },
+                [this](pp::Effect::Running &r) { fill_meshes(*r.system); }, c, err))
+        {
+            pp::write_png(
+                c.images[0], SIZE, SIZE, thumb_path(l.path).string(), err); // (else not kept)
+            l.thumb = gp_image_from_rgba(app, SIZE, SIZE, c.images[0].data());
+        }
+        return; // one a frame: the editor stays responsive while they are made
+    }
+}
+
+void Editor::open_listed(size_t i)
+{
+    if (i >= listed.size())
+    {
+        return;
+    }
+    std::string path = listed[i].path;
+    browsing = false;
+    gp_ctx pc = gp_ctx_for(app, panel);
+    static_cast<Panel *>(gp_entity_get(app, panel))->load_effect(Ctx(&pc), path);
 }
 
 // The viewport's pointer: in 3D dragging orbits, in 2D it pans; the wheel zooms. `self` is the
@@ -711,7 +825,27 @@ Element Editor::render(Ctx)
                    .child(div().w(12))
                    .child(motion_button("Still", Preview::Motion::Still))
                    .child(motion_button("Circle", Preview::Motion::Circle))
-                   .child(motion_button("Fly", Preview::Motion::Fly));
+                   .child(motion_button("Fly", Preview::Motion::Fly))
+                   .child(div().w(12))
+                   .child(div()
+                           .px(12)
+                           .py(5)
+                           .rounded(6)
+                           .bg(browsing ? ACCENT : SURFACE)
+                           .hover_bg(browsing ? ACCENT : HOVER)
+                           .cursor_pointer()
+                           .on_click(
+                               [](Editor &self, Ctx cx)
+                               {
+                                   self.browsing = !self.browsing;
+                                   if (self.browsing)
+                                   {
+                                       self.list_effects();
+                                   }
+                                   cx.notify();
+                               })
+                           .child(text("Browse").text_size(13).when(
+                               browsing, [](Element t) { return t.text_color(BASE); })));
     auto toolbar
         = div()
               .flex_col()
@@ -756,12 +890,78 @@ Element Editor::render(Ctx)
                                                          .text_size(13)
                                                          .text_color(export_failed ? RED : SUBTEXT))
                       .children(event_buttons));
-    auto viewport = gpuic::custom(custom)
-                        .flex_1()
+    // the browser, over the viewport: the examples, then the effects folder
+    auto make_browser = [&]
+    {
+        std::vector<Element> sections;
+        for (bool examples : { true, false })
+        {
+            std::vector<Element> cells;
+            for (size_t i = 0; i < listed.size(); i++)
+            {
+                const Listed &l = listed[i];
+                if (l.example != examples)
+                {
+                    continue;
+                }
+                Element pic = has_image(l.thumb) ? img(l.thumb).w(128).h(128).rounded(6)
+                                                 : div()
+                                                       .w(128)
+                                                       .h(128)
+                                                       .rounded(6)
+                                                       .bg(SURFACE)
+                                                       .flex()
+                                                       .items_center()
+                                                       .justify_center()
+                                                       .child(text(l.tried ? "cannot load" : "...")
+                                                               .text_size(11)
+                                                               .text_color(SUBTEXT));
+                cells.push_back(div()
+                        .w(136)
+                        .p(4)
                         .rounded(8)
-                        .on_mouse_down(view_press)
-                        .on_drag(view_drag)
-                        .on_wheel(view_wheel);
+                        .flex_col()
+                        .gap(4)
+                        .hover_bg(HOVER)
+                        .cursor_pointer()
+                        .on_click(
+                            [i](Editor &self, Ctx cx)
+                            {
+                                self.open_listed(i);
+                                cx.notify();
+                            })
+                        .child(std::move(pic))
+                        .child(text(l.name.c_str()).text_size(12)));
+            }
+            sections.push_back(
+                text(examples ? "Examples" : gp_fmt("Your effects (%s)", effects_folder.c_str()))
+                    .text_size(14)
+                    .text_color(SUBTEXT));
+            sections.push_back(cells.empty() ? text("none yet").text_size(12).text_color(SUBTEXT)
+                                             : div().flex_row().flex_wrap().gap(8).children(cells));
+        }
+        return div()
+            .absolute()
+            .left(0)
+            .top(0)
+            .w_full()
+            .h_full()
+            .p(12)
+            .flex_col()
+            .gap(8)
+            .rounded(8)
+            .bg(BASE)
+            .overflow_y_scroll()
+            .children(sections);
+    };
+    auto viewport
+        = gpuic::custom(custom)
+              .flex_1()
+              .rounded(8)
+              .on_mouse_down(view_press)
+              .on_drag(view_drag)
+              .on_wheel(view_wheel)
+              .when(browsing, [&](Element v) { return std::move(v).child(make_browser()); });
     return div()
         .size_full()
         .flex_row()
@@ -811,6 +1011,7 @@ int main()
             Entity<Editor> view = app.new_view<Editor>(default_system());
             Editor        *ed = app.get(view);
             ed->start = start;
+            ed->app = app;
             const char *docs = app.user_folder(GP_FOLDER_DOCUMENTS);
             const char *home = app.user_folder(GP_FOLDER_HOME);
             ed->effects_folder = std::string(docs ? docs : home ? home : ".") + "/ppedit";

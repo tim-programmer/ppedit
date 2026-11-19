@@ -101,6 +101,22 @@ struct Editor
     bool        export_failed = false;
     void        run_export(const gp_custom_frame *f);
 
+    // The browser (step 23): the examples and the effects folder, each with a thumbnail (step 20's
+    // capture, cached beside the file as <name>.thumb.png). A click opens one.
+    struct Listed
+    {
+        std::string path, name;
+        bool        example = false;
+        gp_image    thumb { };     // {0, 0}: none yet
+        bool        tried = false; // a thumbnail was loaded or made (or could not be)
+    };
+    gp_app             *app = nullptr;
+    bool                browsing = false;
+    std::vector<Listed> listed;
+    void                list_effects(); // the folders again, with the thumbnails cached up to date
+    void make_thumbnail(const gp_custom_frame *f); // the next missing one (GL is current)
+    void open_listed(size_t i);
+
     void           init(const gp_gpu *gpu);
     void           destroy();
     uint64_t       draw(const gp_custom_frame *f);

@@ -58,7 +58,7 @@ bool capture(Renderer &renderer, gl::GetProc get_proc, const Library &library,
     {
         return fail(error, "the effect is not loaded");
     }
-    float seconds = s.seconds, prerun = 0;
+    float seconds = s.seconds, prerun = s.start > 0 ? std::min(s.start, 60.f) : 0; // (NaN: 0)
     if (s.perfect_loop)
     {
         if (!def->loop)
@@ -163,6 +163,23 @@ bool capture(Renderer &renderer, gl::GetProc get_proc, const Library &library,
     return true;
 }
 
+bool write_png(const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height,
+    const std::string &path, std::string &error)
+{
+    png_image image { };
+    image.version = PNG_IMAGE_VERSION;
+    image.width = width;
+    image.height = height;
+    image.format = PNG_FORMAT_RGBA;
+    if (rgba.size() < size_t { width } * height * 4
+        || !png_image_write_to_file(&image, path.c_str(), 0, rgba.data(), 0, nullptr))
+    {
+        return fail(error,
+            "cannot write " + path + (image.message[0] ? ": " + std::string(image.message) : ""));
+    }
+    return true;
+}
+
 bool write_sheet(const Captured &f, const std::string &png_path, std::string &error)
 {
     if (f.images.empty())
@@ -186,14 +203,9 @@ bool write_sheet(const Captured &f, const std::string &png_path, std::string &er
         }
         places.push_back({ { "x", x }, { "y", y } });
     }
-    png_image image { };
-    image.version = PNG_IMAGE_VERSION;
-    image.width = sw;
-    image.height = sh;
-    image.format = PNG_FORMAT_RGBA;
-    if (!png_image_write_to_file(&image, png_path.c_str(), 0, sheet.data(), 0, nullptr))
+    if (!write_png(sheet, sw, sh, png_path, error))
     {
-        return fail(error, "cannot write " + png_path + ": " + image.message);
+        return false;
     }
     std::filesystem::path p(png_path);
     nlohmann::json        j = {

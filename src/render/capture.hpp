@@ -16,7 +16,8 @@ struct CaptureSettings
 {
     uint32_t width = 256, height = 256; // px
     float    fps = 20;
-    float    seconds = 1;          // from its start (a perfect loop takes one duration instead)
+    float    seconds = 1; // from its start (a perfect loop takes one duration instead)
+    float    start = 0;   // seconds it runs before the first frame (a thumbnail's moment), up to 60
     bool     perfect_loop = false; // a looping effect: one round of it, once it has settled
     bool     transparent = true;
     Color    background { 0.067f, 0.067f, 0.106f, 1 }; // when not transparent; a GIF's always
@@ -38,6 +39,10 @@ float settle_time(const ParticleSystemDef &def);
 bool capture(Renderer &renderer, gl::GetProc get_proc, const Library &library,
     const std::string &key, const Camera &camera, const CaptureSettings &settings,
     const TextureFor &texture, Effect::StartFn on_start, Captured &out, std::string &error);
+
+// One RGBA image (straight alpha, top row first) as a PNG.
+bool write_png(const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height,
+    const std::string &path, std::string &error);
 
 // The frames in a grid, as near square as it goes; beside it <name>.json: the frame size, the
 // grid, the fps and each frame's place.

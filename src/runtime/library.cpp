@@ -83,6 +83,16 @@ const ParticleSystemDef *Library::find(const std::string &k) const
     return found != defs_.end() ? found->second.get() : nullptr;
 }
 
+std::vector<std::string> Library::keys() const
+{
+    std::vector<std::string> out;
+    for (const auto &[k, def] : defs_)
+    {
+        out.push_back(k);
+    }
+    return out;
+}
+
 std::vector<std::string> Library::events() const
 {
     std::vector<std::string> names;

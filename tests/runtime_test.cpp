@@ -1694,6 +1694,9 @@ static void test_seek_and_seed(const std::string &dir)
         CHECK(same(positions(*fx.find("a")), first) == lock);
     }
 
+    // the library names every effect it loaded: the chain's own and what it links to
+    CHECK(lib.keys().size() >= 2);
+
     // a chain whose effects all ended: run starts it again; step starts it paused, one update in
     write_effect(root / "short.json", 0.2f, false, { });
     pp::Library shortlib;

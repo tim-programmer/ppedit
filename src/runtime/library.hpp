@@ -28,6 +28,7 @@ public:
     void                     forget(const std::string &key);     // (an editor's old unsaved effect)
     const ParticleSystemDef *find(const std::string &key) const; // null if not loaded
     std::vector<std::string> events() const; // every event name its links wait for, sorted
+    std::vector<std::string> keys() const;   // every effect loaded
 
 private:
     bool load(const std::string &path, std::string &error, int depth);
