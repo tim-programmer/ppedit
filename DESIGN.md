@@ -489,6 +489,15 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
     as the examples test does) and preview (step 20's capture) effects through the runtime and
     the JSON format. Tests, on step 4's JSON and step 20's capture: each tool's result for a
     known request (create an effect, set a field, run the check on a broken file).
+    Built as `ppedit-mcp` (JSON-RPC 2.0, a message a line on stdio; the protocol by hand on
+    nlohmann/json), its tools in the `ppmcp` library for `mcp_test`: `create_effect` (plain, a
+    copy whose paths still work, or given JSON), `get_effect` (every field, defaults included),
+    `set_field` (a JSON pointer; checked as an effect before it is written), `check_effect` (the
+    chain run for some seconds: what started, the peak, problems) and `preview_effect` (a PNG of
+    one frame, the editor's first camera, on a hidden window). The cameras moved into the
+    renderer, shared by both. The loader now refuses numbers no float can hold, and an emitter's
+    spawn count is held to its pool (a huge rate overflowed it). To use it from Claude Code:
+    `claude mcp add ppedit -- <build>/ppedit-mcp`.
 25. **Ribbon trails.** A connected strip behind a particle: its positions kept over the last
     updates, drawn as one strip per particle, its width and color over its length. Tests, on
     step 2's emitter: a trail keeps at most its length of points, its points follow the

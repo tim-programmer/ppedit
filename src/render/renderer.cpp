@@ -299,4 +299,50 @@ void Renderer::draw_batch(
     gl_.DrawArraysInstanced(gl::TRIANGLE_STRIP, 0, 4, static_cast<int>(ps.size()));
 }
 
+static void mul(float out[16], const float a[16], const float b[16])
+{
+    float r[16];
+    for (int c = 0; c < 4; c++)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            r[c * 4 + i] = a[i] * b[c * 4] + a[4 + i] * b[c * 4 + 1] + a[8 + i] * b[c * 4 + 2]
+                + a[12 + i] * b[c * 4 + 3];
+        }
+    }
+    std::copy(r, r + 16, out);
+}
+
+// An orbit camera around a point above the emitter.
+Camera orbit_camera(float yaw, float pitch, float distance, float aspect)
+{
+    Camera c;
+    float  n = 1, fa = 10000, k = 1 / std::tan(0.5f); // a 57 degree field of view
+    float  proj[16] = { k / aspect, 0, 0, 0, 0, k, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0,
+        2 * fa * n / (n - fa), 0 };
+    float  cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
+    float  rot_yaw[16] = { cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1 };
+    float  rot_pitch[16] = { 1, 0, 0, 0, 0, cp, sp, 0, 0, -sp, cp, 0, 0, 0, -distance, 1 };
+    float  target[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -150, 0, 1 };
+    mul(c.view, rot_yaw, target);
+    mul(c.view, rot_pitch, c.view);
+    std::copy(proj, proj + 16, c.proj);
+    return c;
+}
+
+// 2D (DESIGN.md, Cameras): orthographic, looking down -Z from z = +1000. A unit is `zoom` px; the
+// origin starts 40 px above the bottom centre, as the prototype's 2D view had it.
+Camera flat_camera(float pan_x, float pan_y, float zoom, float width, float height)
+{
+    Camera c;
+    float  hw = width / 2 / zoom, hh = height / 2 / zoom;
+    float  cx = pan_x, cy = hh - 40 / zoom + pan_y, n = 1, fa = 1e5f;
+    float  view[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -cx, -cy, -1000, 1 };
+    float  proj[16] = { 1 / hw, 0, 0, 0, 0, 1 / hh, 0, 0, 0, 0, -2 / (fa - n), 0, 0, 0,
+        -(fa + n) / (fa - n), 1 };
+    std::copy(view, view + 16, c.view);
+    std::copy(proj, proj + 16, c.proj);
+    return c;
+}
+
 } // namespace pp

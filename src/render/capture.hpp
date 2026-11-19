@@ -44,6 +44,10 @@ bool capture(Renderer &renderer, gl::GetProc get_proc, const Library &library,
 bool write_png(const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height,
     const std::string &path, std::string &error);
 
+// ... or into memory: the PNG file's bytes.
+bool encode_png(const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height,
+    std::vector<uint8_t> &png, std::string &error);
+
 // The frames in a grid, as near square as it goes; beside it <name>.json: the frame size, the
 // grid, the fps and each frame's place.
 bool write_sheet(const Captured &frames, const std::string &png_path, std::string &error);

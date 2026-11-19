@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -571,11 +572,40 @@ namespace pp
 
 std::string to_json(const ParticleSystemDef &def) { return system_to_json(def).dump(2) + "\n"; }
 
+// Every number must fit a float: 1e300 would load as infinity, and spread through the effect.
+static void check_finite(const json &j, const std::string &at, int depth = 0)
+{
+    if (depth > 256) // (deeper than any effect: a stack overflow on the way down)
+    {
+        throw std::runtime_error(at + ": nested too deep");
+    }
+    if (j.is_number_float() && !std::isfinite(static_cast<float>(j.get<double>())))
+    {
+        throw std::runtime_error(at + ": must be a number a float can hold");
+    }
+    if (j.is_object())
+    {
+        for (const auto &[k, v] : j.items())
+        {
+            check_finite(v, at + "/" + k, depth + 1);
+        }
+    }
+    else if (j.is_array())
+    {
+        for (size_t i = 0; i < j.size(); i++)
+        {
+            check_finite(j[i], at + "/" + std::to_string(i), depth + 1);
+        }
+    }
+}
+
 bool from_json(const std::string &text, ParticleSystemDef &out, std::string &error)
 {
     try
     {
-        out = system_from_json(json::parse(text), 0);
+        json j = json::parse(text);
+        check_finite(j, "");
+        out = system_from_json(j, 0);
         return true;
     }
     catch (const std::exception &e)
@@ -613,7 +643,8 @@ template <class F> static void each_texture(ParticleSystemDef &def, F &&f)
     }
 }
 
-bool save(const ParticleSystemDef &def, const std::string &path, std::string &error)
+bool file_text(
+    const ParticleSystemDef &def, const std::string &path, std::string &text, std::string &error)
 {
     namespace fs = std::filesystem;
     ParticleSystemDef out = def;
@@ -636,8 +667,19 @@ bool save(const ParticleSystemDef &def, const std::string &path, std::string &er
         error = e.what();
         return false;
     }
+    text = to_json(out);
+    return true;
+}
+
+bool save(const ParticleSystemDef &def, const std::string &path, std::string &error)
+{
+    std::string text;
+    if (!file_text(def, path, text, error))
+    {
+        return false;
+    }
     std::ofstream f(path, std::ios::binary);
-    f << to_json(out);
+    f << text;
     f.close();
     if (!f)
     {

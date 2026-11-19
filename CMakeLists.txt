@@ -72,10 +72,19 @@ add_executable(ppedit src/editor/main.cpp src/editor/panel.cpp src/editor/mesh_i
 target_compile_definitions(ppedit PRIVATE PPEDIT_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/examples/effects")
 target_link_libraries(ppedit PRIVATE ppcapture gpuic::gpuic assimp nlohmann_json::nlohmann_json)
 
+# The MCP server for coding agents (DESIGN.md, step 24): the tools in a library, for its tests.
+add_library(ppmcp STATIC src/mcp/server.cpp)
+target_include_directories(ppmcp PUBLIC src/mcp)
+target_link_libraries(ppmcp PUBLIC ppruntime nlohmann_json::nlohmann_json)
+add_executable(ppedit-mcp src/mcp/main.cpp)
+target_link_libraries(ppedit-mcp PRIVATE ppmcp ppcapture SDL3::SDL3 PNG::PNG)
+
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(ppruntime PRIVATE -Wall -Wextra)
   target_compile_options(pprender PRIVATE -Wall -Wextra)
   target_compile_options(ppcapture PRIVATE -Wall -Wextra)
+  target_compile_options(ppmcp PRIVATE -Wall -Wextra)
+  target_compile_options(ppedit-mcp PRIVATE -Wall -Wextra)
   target_compile_options(ppedit PRIVATE -Wall -Wextra)
 endif()
 
@@ -92,4 +101,9 @@ if(BUILD_TESTING)
   add_test(NAME capture_test COMMAND capture_test ${CMAKE_CURRENT_BINARY_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures ${CMAKE_CURRENT_SOURCE_DIR}/examples/effects)
   set_tests_properties(capture_test PROPERTIES SKIP_RETURN_CODE 77)
+  add_executable(mcp_test tests/mcp_test.cpp)
+  target_link_libraries(mcp_test PRIVATE ppmcp)
+  add_test(NAME mcp_test COMMAND mcp_test ${CMAKE_CURRENT_BINARY_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/examples/effects)
+
 endif()

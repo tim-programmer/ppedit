@@ -461,7 +461,9 @@ void Emitter::update(const Particle &parent, float dt, size_t *systems_left)
                 : lerp(prev_position_, parent.position, (t - t0) / dt);
         };
         float rate = def_.rate_ramp.empty() ? def_.rate : def_.rate_ramp.at((t0 + t1) / 2);
-        debt_ += std::max(0.f, rate) * (t1 - start);
+        // (held to a pool's worth: a huge rate would overflow the count, and spawns no more)
+        debt_ = std::min(
+            debt_ + std::max(0.f, rate) * (t1 - start), static_cast<float>(def_.max_particles) + 1);
         int n = static_cast<int>(debt_);
         debt_ -= static_cast<float>(n);
         for (int k = 0; k < n; k++)

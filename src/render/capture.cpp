@@ -180,6 +180,29 @@ bool write_png(const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height
     return true;
 }
 
+bool encode_png(const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height,
+    std::vector<uint8_t> &png, std::string &error)
+{
+    png_image image { };
+    image.version = PNG_IMAGE_VERSION;
+    image.width = width;
+    image.height = height;
+    image.format = PNG_FORMAT_RGBA;
+    png_alloc_size_t size = 0;
+    if (rgba.size() < size_t { width } * height * 4
+        || !png_image_write_to_memory(&image, nullptr, &size, 0, rgba.data(), 0, nullptr))
+    {
+        return fail(error, "cannot encode a PNG");
+    }
+    png.resize(size);
+    if (!png_image_write_to_memory(&image, png.data(), &size, 0, rgba.data(), 0, nullptr))
+    {
+        return fail(error, "cannot encode a PNG");
+    }
+    png.resize(size);
+    return true;
+}
+
 bool write_sheet(const Captured &f, const std::string &png_path, std::string &error)
 {
     if (f.images.empty())

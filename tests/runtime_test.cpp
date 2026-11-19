@@ -1272,6 +1272,22 @@ static void test_json(const std::string &dir)
     CHECK(error_says(R"({"emitters": [{"bursts": [{"time": 0, "count": -1}]}]})", "count"));
     CHECK(error_says(R"({"emitters": [{"max_particles": -5}]})", "max_particles"));
     CHECK(error_says(R"({"emitters": [{"texture": {"columns": 70000}}]})", "columns"));
+    // a number no float can hold, anywhere (a scalar, a vector, a ramp)
+    CHECK(error_says(R"({"emitters": [{"rate": 1e300}]})", "/emitters/0/rate"));
+    CHECK(error_says(R"({"emitters": [{"direction": [0, -1e39, 0]}]})", "/emitters/0/direction/1"));
+    CHECK(error_says(R"({"emitters": [{"rate_ramp": [[0, 1], [1, 1e40]]}]})", "rate_ramp"));
+    CHECK(error_says(std::string(5000, '[') + std::string(5000, ']'), "too deep"));
+    { // a huge rate that a float holds spawns a pool's worth, no more (and no overflow)
+        pp::EmitterDef huge = long_lived();
+        huge.rate = 1e30f;
+        huge.max_particles = 500;
+        pp::Emitter e(huge, 1);
+        for (int i = 0; i < 3; i++)
+        {
+            e.update({ }, pp::FixedStep::dt);
+        }
+        CHECK(e.particles().size() == 500);
+    }
 
     // files
     std::string path = dir + "/runtime_test.json";

@@ -16,6 +16,9 @@ bool from_json(const std::string &text, ParticleSystemDef &def, std::string &err
 // Files. Texture paths in a file are relative to its folder: save writes them so, load resolves
 // them against it (an absolute one stays as it is). In memory they open as they are.
 bool save(const ParticleSystemDef &def, const std::string &path, std::string &error);
+// The text save would write to `path`, without writing it.
+bool file_text(
+    const ParticleSystemDef &def, const std::string &path, std::string &text, std::string &error);
 bool load(const std::string &path, ParticleSystemDef &def, std::string &error);
 
 } // namespace pp
