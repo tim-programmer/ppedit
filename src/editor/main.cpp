@@ -330,8 +330,12 @@ void Editor::run_export(const gp_custom_frame *f)
     {
         path += extension;
     }
-    const pp::CaptureSettings &s = preview.capture;
-    float                      w = static_cast<float>(s.width), h = static_cast<float>(s.height);
+    pp::CaptureSettings s = preview.capture;
+    if (export_kind == ExportKind::Gif)
+    { // a frame an update: at the step the panel's slider sets
+        s.fps = 1 / def.step;
+    }
+    float        w = static_cast<float>(s.width), h = static_cast<float>(s.height);
     pp::Camera   cam = flat ? pp::flat_camera(pan_x, pan_y, zoom, w, h)
                             : pp::orbit_camera(yaw, pitch, distance, w / std::max(h, 1.f));
     pp::Captured frames;
@@ -348,6 +352,10 @@ void Editor::run_export(const gp_custom_frame *f)
     export_status = ok
         ? "exported " + std::to_string(frames.images.size()) + " frames to " + path.string()
         : "export failed: " + err;
+    if (ok && export_kind == ExportKind::Gif && s.fps > 50)
+    { // (a GIF's delays are hundredths of a second, and viewers slow anything under 2)
+        export_status += " (a GIF plays at most 50 frames a second: this one plays slower)";
+    }
 }
 
 // A gp_image handle is generational: only {0, 0} is none (the first image has index 0).
@@ -500,7 +508,7 @@ static void view_wheel(void *self, gp_ctx *, const gp_wheel_event *ev, void *)
 std::vector<Editor::Row> Editor::timeline(float &length) const
 {
     std::vector<Row> rows;
-    float            d = std::max(def.duration, pp::FixedStep::dt);
+    float            d = std::max(def.duration, def.step);
     float            life = 0; // its particles' longest: the end link fires when they are gone
     length = d;
     for (size_t i = 0; i < def.emitters.size(); i++)
@@ -604,7 +612,7 @@ static Element timeline_view(const Editor &ed)
         labels.push_back(text(rows[i].label.c_str()).h(ROW_H).text_size(11).text_color(TEXT));
         tracks.push_back(std::move(row));
     }
-    float t = ed.def.loop ? std::fmod(ed.play_time, std::max(ed.def.duration, pp::FixedStep::dt))
+    float t = ed.def.loop ? std::fmod(ed.play_time, std::max(ed.def.duration, ed.def.step))
                           : std::min(ed.play_time, length);
     auto  seek_to = [track, length](Editor &self, Ctx cx, const gp_mouse_event &ev)
     {
@@ -665,7 +673,7 @@ Element Editor::render(Ctx)
                     }
                     if (steps)
                     {
-                        self.play_time += pp::FixedStep::dt;
+                        self.play_time += self.root() ? self.root()->def().step : pp::FixedStep::dt;
                     }
                     cx.notify(); // the status line, even while paused
                 })
@@ -733,7 +741,7 @@ Element Editor::render(Ctx)
                             self.effect->trigger(now[i]);
                             if (self.effect->running().size() > before) // (it started something)
                             { // at the time the timeline shows: a loop's goes round
-                                float d = std::max(self.def.duration, pp::FixedStep::dt);
+                                float d = std::max(self.def.duration, self.def.step);
                                 self.fired.push_back(
                                     { now[i], self.def.loop ? std::fmod(self.play_time, d) : self.play_time });
                             }
@@ -744,13 +752,13 @@ Element Editor::render(Ctx)
     }
     // the opened effect's time: click or drag to seek (step 17)
     constexpr float SLIDER_W = 180;
-    float           length = std::max(def.duration, pp::FixedStep::dt);
+    float           length = std::max(def.duration, def.step);
     float           at
         = def.loop ? std::fmod(play_time, length) / length : std::fmin(play_time / length, 1.f);
     auto seek_to = [](Editor &self, Ctx cx, const gp_mouse_event &ev)
     {
         float t = std::clamp(ev.local.x / SLIDER_W, 0.f, 1.f)
-            * std::max(self.def.duration, pp::FixedStep::dt);
+            * std::max(self.def.duration, self.def.step);
         self.seek(t);
         cx.notify();
     };

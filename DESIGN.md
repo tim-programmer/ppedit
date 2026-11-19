@@ -206,8 +206,13 @@ order.
 
 ## Time
 
-- Fixed updates, 20 per second, run from an accumulator of frame time. At most a few updates per
-  frame (a stall drops time rather than freezing to catch up).
+- Fixed updates, 20 per second unless the effect sets its own `step` (1/240 to 1/10 s: smaller is
+  smoother, and costs more; a root's, its child systems update with it), run from an accumulator
+  of frame time. A stall past 0.2 s drops time rather than freezing to catch up. The panel sets
+  the step as a slider of updates a second (with - and + for one at a time); a GIF export takes a
+  frame an update, so it plays at that rate (up to 50 frames a second: a GIF's delays are
+  hundredths, and viewers slow anything under 2). Trails keep a point an update, so a smaller step
+  makes a trail of the same length shorter in time.
 - Fractional spawns carry over to the next update. Spawns within one update get staggered ages,
   and are placed along the line from the emitter's previous position to its current one. So a
   steady stream does not come out in clumps, and a fast wand leaves a line, not dots.
@@ -470,6 +475,8 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
     ramps, the flat fan, child systems, meshes filled at run time. Tests: for the step 12 and 13
     examples, the scene text has the expected nodes and values (golden files, as step 21's); the
     report names what was left out.
+    (The mesh a preview was made with is kept in its `.preview` file and imported again when the
+    effect is opened: the examples `summon` and `fire_impact` name theirs.)
     Built as `godot_scene` / `write_godot_scene` (in `ppcapture`; the panel's "Godot particles..."
     button). The editor keeps no mesh file, only the imported mesh: it fills every slot, as in the
     preview, and goes into the scene as 512 emission points (with normals, along the normal), so

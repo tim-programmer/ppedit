@@ -89,6 +89,16 @@ static void test_fixed_step()
     CHECK(near(fs.since_update(), 0.0f));
     CHECK(fs.advance(1.0f) == pp::FixedStep::max_updates); // a stall drops time
     CHECK(fs.advance(0) == 0);
+    // another step: as many updates as fit, and a stall still drops time past 0.2 s
+    pp::FixedStep fine;
+    CHECK(fine.advance(0.05f, 1 / 60.f) == 3);
+    CHECK(fine.advance(1, 1 / 240.f) == 48);
+    // a step as it runs: held to its range; zero, negative and NaN are the default
+    CHECK(pp::FixedStep::usable(1e6f) == pp::FixedStep::max_step);
+    CHECK(pp::FixedStep::usable(1e-9f) == pp::FixedStep::min_step);
+    CHECK(pp::FixedStep::usable(0) == pp::FixedStep::dt
+        && pp::FixedStep::usable(-1) == pp::FixedStep::dt);
+    CHECK(pp::FixedStep::usable(NAN) == pp::FixedStep::dt);
 }
 
 // Runs `seconds` of fixed updates with a parent that does not move.
@@ -840,6 +850,42 @@ static void test_trails()
     CHECK(moved);
 }
 
+static void test_step()
+{
+    // a system with 60 updates a second runs one for a 60th of a second (the default, none)
+    pp::ParticleSystemDef def = one_emitter(100, 10, 10);
+    def.step = 1 / 60.f;
+    pp::ParticleSystem fine(def);
+    fine.update(1 / 60.f);
+    CHECK(near(fine.time(), 1 / 60.f));
+    pp::ParticleSystem coarse(one_emitter(100, 10, 10));
+    coarse.update(1 / 60.f);
+    CHECK(coarse.time() == 0);
+    // over a second both spawn about the same: their rate is per second, not per update (100 / 60
+    // a step adds up in float to a hair under 100, so one may come a step later)
+    run(fine, 1 - 1 / 60.f);
+    run(coarse, 1);
+    CHECK(coarse.particle_count() == 100
+        && std::abs(static_cast<int>(fine.particle_count()) - 100) <= 1);
+    // seek and pre-run go in its steps
+    fine.seek(0.5f);
+    CHECK(near(fine.time(), 0.5f));
+    // child systems update with their root: a rocket's time keeps the root's
+    pp::ParticleSystemDef rockets = fireworks(1, 10, 10);
+    rockets.step = 1 / 60.f;
+    pp::ParticleSystem tree(rockets);
+    for (int i = 0; i < 60; i++)
+    {
+        tree.update(1 / 60.f);
+    }
+    CHECK(std::fabs(tree.emitters()[0].children()[0].time() - 59 / 60.f) < 1e-3f);
+    // out of range: held to it
+    def.step = 0;
+    CHECK(pp::ParticleSystem(def).def().step == pp::FixedStep::dt);
+    def.step = 5;
+    CHECK(pp::ParticleSystem(def).def().step == pp::FixedStep::max_step);
+}
+
 static void test_apply_clamps_frames()
 {
     pp::EmitterDef d = long_lived();
@@ -1287,6 +1333,7 @@ static pp::ParticleSystemDef everything()
     spark.on_death = { spark.child_system[0] };
     spark.on_death[0].duration = 0.25f;
     spark.on_death_inherit = 0.25f;
+    s.step = 1 / 60.f;
     spark.trail.length = 6;
     spark.trail.width.stops = { { 0, 1 }, { 1, 0.25f } };
     spark.trail.color.stops = { { 0, { 1, 0.8f, 0.3f, 1 } }, { 1, { 1, 0.2f, 0, 0 } } };
@@ -1367,6 +1414,15 @@ static void test_json(const std::string &dir)
     CHECK(error_says(std::string(5000, '[') + std::string(5000, ']'), "too deep"));
     // trails: a negative or huge length says so; 0 is none, and is not written
     CHECK(error_says(R"({"emitters": [{"trail": {"length": -1}}]})", "trail.length"));
+    CHECK(error_says(R"({"step": "fast"})", "step"));
+    { // a step of 0 loads as the default, a huge or negative one as what it runs at
+        pp::ParticleSystemDef stepped;
+        CHECK(pp::from_json(R"({"step": 0})", stepped, error) && stepped.step == pp::FixedStep::dt);
+        CHECK(pp::from_json(R"({"step": 1e6})", stepped, error)
+            && stepped.step == pp::FixedStep::max_step);
+        CHECK(
+            pp::from_json(R"({"step": -1})", stepped, error) && stepped.step == pp::FixedStep::dt);
+    }
     CHECK(error_says(R"({"emitters": [{"trail": {"length": 100000}}]})", "trail.length"));
     CHECK(error_says(R"({"emitters": [{"trail": {"width": [[1, 0], [0, 1]]}}]})", "trail.width"));
     {
@@ -1856,6 +1912,7 @@ int main(int argc, char **argv)
     test_child_systems();
     test_death_systems();
     test_trails();
+    test_step();
     test_apply_clamps_frames();
     test_system_apply();
     test_system_review_fixes();

@@ -41,6 +41,9 @@ struct ParticleSystemDef
     uint32_t                seed = 1;
     size_t max_systems = 1000; // live child systems under it, all told (a root only)
     bool   flat = false;       // a 2D effect: every particle keeps z = 0, children too
+    // Seconds a fixed update: smaller is smoother and costs more (1/240 to 1/10). A root's: its
+    // child systems update with it.
+    float step = FixedStep::dt;
 };
 
 class ParticleSystem : public Particle
@@ -101,12 +104,12 @@ public:
     const ParticleSystemDef &def() const { return def_; } // as applied: clamped where it must be
 
     // One fixed update of a child system, which its emitter has already moved.
-    void update_as_child(size_t *systems_left) { tick(*this, systems_left); }
+    void update_as_child(size_t *systems_left, float dt) { tick(*this, systems_left, dt); }
 
 private:
     void restart();                           // cleared, at time 0, then pre-run
     void fixed_update(const Particle &where); // a root's: works out the systems left
-    void tick(const Particle &where, size_t *systems_left);
+    void tick(const Particle &where, size_t *systems_left, float dt);
 
     ParticleSystemDef    def_;
     std::vector<Emitter> emitters_;

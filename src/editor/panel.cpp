@@ -254,7 +254,7 @@ void Panel::load_effect(Ctx cx, const std::string &file)
 {
     std::filesystem::path p = effect_path(*ed, file, false);
     pp::Library           library; // the file, and every effect it links to
-    std::string           err;
+    std::string           err, mesh_failed;
     bool                  ok = library.load(p.string(), err);
     if (ok)
     {
@@ -265,6 +265,22 @@ void Panel::load_effect(Ctx cx, const std::string &file)
         ed->preview = load_preview(p.string());
         ed->previews.clear();
         ed->restart();
+        if (!ed->preview.mesh.empty())
+        { // the mesh it was previewed with (an example's creature, say)
+            std::vector<pp::Vec3> corners;
+            if (import_mesh(ed->preview.mesh, corners, mesh_failed))
+            {
+                ed->mesh = std::move(corners);
+                ed->refill_meshes();
+                gp_text_input_set_text(cx.raw(), mesh_input, ed->preview.mesh.c_str());
+            }
+        }
+        else if (!ed->mesh.empty())
+        { // (none of its own: not the last effect's)
+            ed->mesh.clear();
+            ed->refill_meshes();
+            gp_text_input_set_text(cx.raw(), mesh_input, "");
+        }
         fresh_history();
         path.clear();
         selected = 0;
@@ -273,7 +289,11 @@ void Panel::load_effect(Ctx cx, const std::string &file)
     {
         show_file(cx, p);
     }
-    show(ok, ok ? "loaded " + p.string() : err, cx);
+    show(ok,
+        !ok ? err
+            : mesh_failed.empty() ? "loaded " + p.string()
+                                  : "loaded " + p.string() + ", but not its mesh: " + mesh_failed,
+        cx);
 }
 
 void Panel::add_link(Ctx cx, const std::string &file)
@@ -300,6 +320,8 @@ void Panel::import(Ctx cx, const std::string &file)
     {
         ed->mesh = std::move(corners);
         ed->refill_meshes();
+        ed->preview.mesh = file; // (saved with the effect's preview, loaded with it)
+        gp_text_input_set_text(cx.raw(), mesh_input, file.c_str());
     }
     // (not gp_fmt: its frame memory exists only while a view renders, and this runs in a handler)
     show(ok, ok ? "imported " + std::to_string(ed->mesh.size() / 3) + " triangles" : err, cx);
@@ -803,6 +825,58 @@ template <class T> static void ramp(Rows &rows, const char *label, pp::Ramp<T> *
                     r->stops.push_back(s);
                     self.changed(cx);
                 }));
+}
+
+// The simulation's rate, as a slider: 10 to 240 updates a second (the step is one over it). A
+// drag is one undo step, as a scrub is. (`d` is the root's: the definition itself, never moved.)
+static Element step_slider(pp::ParticleSystemDef *d)
+{
+    static constexpr float W = 200, LO = 10, HI = 240;
+    float                  rate = 1 / d->step;
+    auto                   set = [d](Panel &self, Ctx cx, const gp_mouse_event &ev)
+    {
+        d->step = 1 / std::round(LO + std::clamp(ev.local.x / W, 0.f, 1.f) * (HI - LO));
+        self.changed(cx);
+    };
+    auto by = [d](int delta)
+    {
+        return small_button(delta < 0 ? "-" : "+")
+            .on_click(
+                [d, delta](Panel &self, Ctx cx)
+                {
+                    d->step = 1
+                        / std::clamp(std::round(1 / d->step) + static_cast<float>(delta), LO, HI);
+                    self.changed(cx);
+                });
+    };
+    return div()
+        .flex_row()
+        .items_center()
+        .gap(6)
+        .child(label_cell("updates / s"))
+        .child(by(-1))
+        .child(div()
+                .w(W)
+                .h(10)
+                .rounded(5)
+                .bg(SURFACE)
+                .cursor_pointer()
+                .on_mouse_down(
+                    [set](Panel &self, Ctx cx, const gp_mouse_event &ev)
+                    {
+                        self.scrubbing = true;
+                        self.scrub_stepped = false;
+                        set(self, cx, ev);
+                    })
+                .on_drag(set)
+                .on_mouse_up([](Panel &self) { self.scrubbing = false; })
+                .child(div()
+                        .w(W * std::clamp((rate - LO) / (HI - LO), 0.f, 1.f))
+                        .h(10)
+                        .rounded(5)
+                        .bg(ACCENT)))
+        .child(by(1))
+        .child(text(gp_fmt("%.0f", rate)).text_size(13).font_mono());
 }
 
 static const char *const shapes[] = { "point", "circle", "sphere", "line", "box", "mesh" };
@@ -1424,7 +1498,7 @@ Element Panel::render(Ctx)
     pp::CaptureSettings &cs = ed->preview.capture;
     rows.push_back(number("width px", &cs.width, 16, 1, 4096));
     rows.push_back(number("height px", &cs.height, 16, 1, 4096));
-    rows.push_back(number("fps", &cs.fps, 1, 1, 120));
+    rows.push_back(number("fps (a GIF: updates / s)", &cs.fps, 1, 1, 240));
     rows.push_back(toggle("perfect loop", &cs.perfect_loop));
     if (!cs.perfect_loop) // (a perfect loop takes one round of a looping effect)
     {
@@ -1515,6 +1589,7 @@ Element Panel::render(Ctx)
     rows.push_back(toggle("loop", &def.loop));
     if (path.empty())
     { // a child is not pre-run, and its seed comes from its emitter
+        rows.push_back(step_slider(&def));
         rows.push_back(number("prerun", &def.prerun, 0.25f, 0, 60));
         rows.push_back(number("seed", &def.seed, 1, 1, 1e6f));
         rows.push_back(number("max systems", &def.max_systems, 10, 0, 1e5f));

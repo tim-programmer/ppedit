@@ -22,6 +22,9 @@ struct Preview
     float               speed = 400;    // fly, units a second along +X
     float               distance = 900; // fly
     pp::CaptureSettings capture;        // the export's (step 20)
+    // The mesh file imported to fill its mesh slots, if any: loaded with the effect. (In memory as
+    // given; in the .preview file relative to it.)
+    std::string mesh;
 };
 
 // "dir/fire.json" -> "dir/fire.preview"

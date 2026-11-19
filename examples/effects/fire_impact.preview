@@ -1,1 +1,1 @@
-{ "motion": "still", "height": 150, "radius": 80, "turns": 0.75, "speed": 400, "distance": 900 }
+{"motion": "still", "height": 150, "radius": 80, "turns": 0.75, "speed": 400, "distance": 900, "mesh": "../meshes/target.obj"}

@@ -34,7 +34,7 @@ float settle_time(const ParticleSystemDef &def)
         }
         for (const ParticleSystemDef &d : e.on_death)
         {
-            after = std::max(after, std::max(d.duration, FixedStep::dt) + settle_time(d));
+            after = std::max(after, std::max(d.duration, d.step) + settle_time(d));
         }
         t = std::max(t, std::max(e.life.min, e.life.max) + after);
     }
@@ -49,9 +49,9 @@ bool capture(Renderer &renderer, gl::GetProc get_proc, const Library &library,
     {
         return fail(error, "width and height: from 1 to 4096 px");
     }
-    if (!(s.fps > 0 && s.fps <= 120)) // (NaN fails too)
+    if (!(s.fps > 0 && s.fps <= 240)) // (NaN fails too; 240: the most updates a second)
     {
-        return fail(error, "fps: above 0, up to 120");
+        return fail(error, "fps: above 0, up to 240");
     }
     const ParticleSystemDef *def = library.find(key);
     if (!def)
@@ -65,7 +65,7 @@ bool capture(Renderer &renderer, gl::GetProc get_proc, const Library &library,
         {
             return fail(error, "a perfect loop needs a looping effect");
         }
-        seconds = std::max(def->duration, FixedStep::dt);
+        seconds = std::max(def->duration, def->step);
         prerun = std::min(settle_time(*def), 60.f); // (as a pre-run is: past a minute, a mistake)
     }
     if (!(seconds > 0))

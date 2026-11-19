@@ -27,7 +27,8 @@ void ParticleSystem::apply(const ParticleSystemDef &def)
 {
     def_ = def;
     // A loop shorter than an update would never come round; a pre-run past a minute is a mistake.
-    def_.duration = def_.duration >= FixedStep::dt ? def_.duration : FixedStep::dt;
+    def_.step = FixedStep::usable(def_.step);
+    def_.duration = def_.duration >= def_.step ? def_.duration : def_.step;
     def_.prerun = def_.prerun > 0 ? std::min(def_.prerun, 60.f) : 0;
     if (emitters_.size() > def_.emitters.size())
     {
@@ -58,7 +59,7 @@ void ParticleSystem::restart()
     time_ = 0;
     clock_ = { };
     frame_start_ = position;
-    int n = static_cast<int>(def_.prerun / FixedStep::dt + 0.5f);
+    int n = static_cast<int>(def_.prerun / def_.step + 0.5f);
     for (int i = 0; i < n; i++)
     {
         fixed_update(*this);
@@ -137,12 +138,11 @@ void ParticleSystem::fixed_update(const Particle &where)
 {
     size_t live = system_count();
     size_t left = def_.max_systems > live ? def_.max_systems - live : 0;
-    tick(where, &left);
+    tick(where, &left, def_.step);
 }
 
-void ParticleSystem::tick(const Particle &where, size_t *systems_left)
+void ParticleSystem::tick(const Particle &where, size_t *systems_left, float dt)
 {
-    const float dt = FixedStep::dt;
     for (Emitter &e : emitters_)
     {
         e.update(where, dt, systems_left);
@@ -183,7 +183,7 @@ void ParticleSystem::update(float frame_dt)
         velocity = (position - frame_start_) * (1 / frame_dt);
     }
     Vec3 end = position;
-    int  n = clock_.advance(frame_dt);
+    int  n = clock_.advance(frame_dt, def_.step);
     for (int i = 0; i < n && state_ != State::Ended; i++)
     {
         if (driven_)
@@ -195,7 +195,7 @@ void ParticleSystem::update(float frame_dt)
         }
         else
         {
-            integrate(*this, FixedStep::dt);
+            integrate(*this, def_.step);
             fixed_update(*this);
         }
     }
@@ -232,7 +232,7 @@ void ParticleSystem::step()
     }
     if (state_ == State::Paused)
     {
-        integrate(*this, FixedStep::dt);
+        integrate(*this, def_.step);
         fixed_update(*this);
     }
 }
@@ -256,12 +256,12 @@ void ParticleSystem::seek(float t)
     state_ = State::Running;
     restart();
     seed_lock_ = lock;
-    int n = static_cast<int>(t / FixedStep::dt + 0.5f);
+    int n = static_cast<int>(t / def_.step + 0.5f);
     for (int i = 0; i < n && state_ != State::Ended; i++)
     {
         if (!driven_)
         {
-            integrate(*this, FixedStep::dt);
+            integrate(*this, def_.step);
         }
         fixed_update(*this);
     }

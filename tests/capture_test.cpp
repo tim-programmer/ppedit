@@ -290,6 +290,8 @@ int main(int argc, char **argv)
         CHECK(!run("once", bad, f) && error.find("fps") != std::string::npos);
         bad.fps = 0;
         CHECK(!run("once", bad, f) && error.find("fps") != std::string::npos);
+        bad.fps = 300;
+        CHECK(!run("once", bad, f) && error.find("fps") != std::string::npos);
         bad.fps = NAN;
         CHECK(!run("once", bad, f) && error.find("fps") != std::string::npos);
         bad = s;

@@ -400,7 +400,7 @@ void Emitter::live(
         {
             if (!dead) // (a dying child must not spend the cap on systems it takes with it)
             {
-                item.update_as_child(systems_left);
+                item.update_as_child(systems_left, dt);
                 dead = item.state() == ParticleSystem::State::Ended;
             }
         }
@@ -478,7 +478,7 @@ void Emitter::update(const Particle &parent, float dt, size_t *systems_left)
         {
             hold_flat(s);
         }
-        s.update_as_child(systems_left);
+        s.update_as_child(systems_left, dt);
         if (s.state() == ParticleSystem::State::Ended)
         {
             if (systems_left)

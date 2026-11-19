@@ -229,14 +229,17 @@ void Effect::seek(float t, const std::function<void(float dt)> &before_step)
 
 void Effect::advance(float t, const std::function<void(float dt)> &before_step)
 {
-    int n = static_cast<int>(t / FixedStep::dt + 0.5f);
+    // (in the first effect's steps; the others keep their own as they go)
+    const ParticleSystemDef *def = library_->find(key_);
+    float                    step = FixedStep::usable(def ? def->step : FixedStep::dt);
+    int                      n = static_cast<int>(t / step + 0.5f);
     for (int i = 0; i < n; i++)
     {
         if (before_step)
         {
-            before_step(FixedStep::dt);
+            before_step(step);
         }
-        update(FixedStep::dt);
+        update(step);
     }
 }
 

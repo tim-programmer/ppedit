@@ -528,6 +528,7 @@ json system_to_json(const ParticleSystemDef &def)
         { "prerun", def.prerun },
         { "seed", def.seed },
         { "max_systems", def.max_systems },
+        { "step", def.step },
         { "flat", def.flat },
         { "emitters", emitters },
         { "links", links },
@@ -546,6 +547,8 @@ ParticleSystemDef system_from_json(const json &j, int depth)
     get(j, "prerun", def.prerun);
     get(j, "seed", def.seed);
     get(j, "max_systems", def.max_systems);
+    get(j, "step", def.step);
+    def.step = FixedStep::usable(def.step); // (0 or out of range: what it will run at)
     get(j, "flat", def.flat);
     if (j.contains("links") && !j["links"].is_array())
     {

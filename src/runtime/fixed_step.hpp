@@ -1,4 +1,5 @@
-// Fixed updates, 20 a second, from frame time (DESIGN.md, Time).
+// Fixed updates from frame time (DESIGN.md, Time): `step` seconds each, a system's own (its
+// definition's `step`; 1/20 s unless set).
 #pragma once
 
 namespace pp
@@ -7,19 +8,28 @@ namespace pp
 class FixedStep
 {
 public:
-    static constexpr float dt = 0.05f;
-    static constexpr int   max_updates = 4; // per frame: a longer stall drops time
+    static constexpr float dt = 0.05f;                   // the default step
+    static constexpr int   max_updates = 4;              // at the default step, a frame
+    static constexpr float max_stall = max_updates * dt; // seconds: past it, time is dropped
+    static constexpr float min_step = 1 / 240.f, max_step = 0.1f; // what a definition may set
 
-    // Adds a frame's time; returns how many updates to run now.
-    int advance(float frame_dt)
+    // A definition's step as it runs: held to [min_step, max_step]; 0, below or NaN: the default.
+    static float usable(float step)
+    {
+        return step > 0 ? (step < min_step ? min_step : step > max_step ? max_step : step) : dt;
+    }
+
+    // Adds a frame's time; returns how many updates of `step` to run now.
+    int advance(float frame_dt, float step = dt)
     {
         acc_ += frame_dt > 0 ? frame_dt : 0;
-        if (acc_ > max_updates * static_cast<double>(dt))
+        if (acc_ > static_cast<double>(max_stall))
         {
-            acc_ = max_updates * static_cast<double>(dt); // a stall drops time
+            acc_ = max_stall; // a stall drops time
         }
-        int n = static_cast<int>((acc_ + 1e-6) / dt); // frame times that add up to dt count as dt
-        acc_ = n * static_cast<double>(dt) > acc_ ? 0 : acc_ - n * static_cast<double>(dt);
+        int n = static_cast<int>(
+            (acc_ + 1e-6) / step); // frame times that add up to a step count as one
+        acc_ = n * static_cast<double>(step) > acc_ ? 0 : acc_ - n * static_cast<double>(step);
         return n;
     }
 

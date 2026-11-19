@@ -7,6 +7,20 @@
 
 static const char *const motions[] = { "still", "circle", "fly" };
 
+// A file's path from the effect's folder (as texture paths are written), or as it is.
+static std::string relative_to(const std::string &file, const std::string &effect_path)
+{
+    namespace fs = std::filesystem;
+    if (file.empty())
+    {
+        return file;
+    }
+    std::error_code e;
+    fs::path        to = fs::absolute(file, e).lexically_normal().lexically_relative(
+        fs::absolute(effect_path, e).lexically_normal().parent_path());
+    return to.empty() ? file : to.generic_string();
+}
+
 std::string preview_path(const std::string &effect_path)
 {
     std::filesystem::path p(effect_path);
@@ -22,6 +36,7 @@ bool save_preview(const Preview &p, const std::string &effect_path, std::string 
         { "turns", p.turns },
         { "speed", p.speed },
         { "distance", p.distance },
+        { "mesh", relative_to(p.mesh, effect_path) },
         { "export",
             {
                 { "width", p.capture.width },
@@ -70,6 +85,12 @@ Preview load_preview(const std::string &effect_path)
         p.turns = j.value("turns", p.turns);
         p.speed = j.value("speed", p.speed);
         p.distance = j.value("distance", p.distance);
+        std::string mesh = j.value("mesh", "");
+        p.mesh = mesh.empty() || std::filesystem::path(mesh).is_absolute()
+            ? mesh
+            : (std::filesystem::path(effect_path).parent_path() / mesh)
+                  .lexically_normal()
+                  .generic_string();
         if (j.contains("export"))
         { // (out of range values are kept: the capture says what is wrong with them)
             const nlohmann::json &e = j["export"];
