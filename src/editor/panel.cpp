@@ -1386,8 +1386,9 @@ Element Panel::render(Ctx)
     rows.push_back(number("fly distance", &ed->preview.distance, 50, 10, 1e5f));
 
     rows.push_back(heading("Export"));
-    rows.push_back(text("frames of it, held still, from the view's camera: a sheet (PNG and JSON) "
-                        "or a GIF (on the background)")
+    rows.push_back(
+        text("frames of it, held still, from the view's camera: a sheet (PNG and JSON) "
+             "or a GIF (on the background), or for Godot (the sheet and a SpriteFrames .tres)")
             .text_size(12)
             .text_color(SUBTEXT));
     pp::CaptureSettings &cs = ed->preview.capture;
@@ -1401,42 +1402,39 @@ Element Panel::render(Ctx)
     }
     rows.push_back(toggle("transparent", &cs.transparent));
     color(rows, "background", &cs.background);
-    auto export_button = [](const char *label, bool gif)
+    auto export_button = [](const char *label, Editor::ExportKind kind)
     {
         return small_button(label).on_click(
-            [gif](Panel &self, Ctx cx)
+            [kind](Panel &self, Ctx cx)
             {
-                std::string name = std::filesystem::path(self.ed->key).stem().string();
-                std::string start = self.dialog_start("exports") + "/"
-                    + (name.empty() || name[0] == '(' ? "effect" : name) + (gif ? ".gif" : ".png");
-                auto chosen = [gif](Panel &self, Ctx cx, const FileChoice &c)
-                {
-                    if (c.error)
+                static const char *const extensions[] = { "png", "gif", "tres" };
+                static const char *const kinds[] = { "PNG sheet", "GIF", "Godot SpriteFrames" };
+                int                      k = static_cast<int>(kind);
+                std::string              name = std::filesystem::path(self.ed->key).stem().string();
+                std::string              start = self.dialog_start("exports") + "/"
+                    + (name.empty() || name[0] == '(' ? "effect" : name) + "." + extensions[k];
+                cx.save_file_dialog({ { kinds[k], extensions[k] } }, start.c_str(),
+                    [kind](Panel &self, Ctx cx, const FileChoice &c)
                     {
-                        self.show(false, c.error, cx);
-                    }
-                    else if (c.count)
-                    {
-                        self.remember("exports", c.paths[0]);
-                        self.ed->export_path = c.paths[0];
-                        self.ed->export_gif = gif;
-                    }
-                };
-                if (gif)
-                {
-                    cx.save_file_dialog({ { "GIF", "gif" } }, start.c_str(), chosen);
-                }
-                else
-                {
-                    cx.save_file_dialog({ { "PNG sheet", "png" } }, start.c_str(), chosen);
-                }
+                        if (c.error)
+                        {
+                            self.show(false, c.error, cx);
+                        }
+                        else if (c.count)
+                        {
+                            self.remember("exports", c.paths[0]);
+                            self.ed->export_path = c.paths[0];
+                            self.ed->export_kind = kind;
+                        }
+                    });
             });
     };
     rows.push_back(div()
             .flex_row()
             .gap(6)
-            .child(export_button("Export sheet...", false))
-            .child(export_button("Export GIF...", true)));
+            .child(export_button("Export sheet...", Editor::ExportKind::Sheet))
+            .child(export_button("Export GIF...", Editor::ExportKind::Gif))
+            .child(export_button("Godot...", Editor::ExportKind::Godot)));
 
     if (path.empty())
     {

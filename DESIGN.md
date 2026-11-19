@@ -455,6 +455,10 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
     but a recording. Tests: the `.tres` written for a small fixed capture matches a golden file in
     `tests/fixtures/` (written by hand from Godot's documented text format, and once opened in
     Godot to confirm it); every frame region and the speed are in it.
+    Built as `write_godot`: the sheet beside the `.tres`, named by a path relative to it, and one
+    "default" animation, looping when the capture was a perfect loop. The golden file loaded in
+    Godot 4.7 (headless): its frames, regions, speed and loop as written, playing in an
+    `AnimatedSprite2D`. The panel's Export section has a "Godot..." button.
 22. **Godot, native particles.** Translates an effect into a Godot scene (`.tscn`): a
     `GPUParticles3D` (or `2D`, for a flat effect) per emitter, with a `ParticleProcessMaterial`.
     Carried over: amount and lifetime from rate and life, bursts (one-shot), box and sphere shapes

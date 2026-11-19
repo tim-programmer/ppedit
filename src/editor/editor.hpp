@@ -91,7 +91,12 @@ struct Editor
 
     // An export the panel asked for (step 20): done in the next draw, where GL is current.
     std::string export_path;
-    bool        export_gif = false;
+    enum class ExportKind
+    {
+        Sheet,
+        Gif,
+        Godot,
+    } export_kind = ExportKind::Sheet;
     std::string export_status; // what the last one did
     bool        export_failed = false;
     void        run_export(const gp_custom_frame *f);

@@ -94,6 +94,36 @@ static double look_difference(
 int main(int argc, char **argv)
 {
     std::string out = argc > 1 ? argv[1] : ".";
+    std::string fixtures = argc > 2 ? argv[2] : "tests/fixtures";
+
+    { // Godot (step 21), needing no GL: a small fixed capture's SpriteFrames, as the golden file
+        pp::Captured three { 4, 2, 12.5f,
+            std::vector<std::vector<uint8_t>>(3, std::vector<uint8_t>(4 * 2 * 4, 255)) };
+        std::string  error;
+        CHECK(pp::write_godot(three, true, out + "/godot_sprite_frames.tres", error));
+        auto read = [](const std::string &p)
+        {
+            std::ifstream in(p, std::ios::binary);
+            return std::string(
+                (std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        std::string written = read(out + "/godot_sprite_frames.tres");
+        CHECK(!written.empty() && written == read(fixtures + "/godot_sprite_frames.tres"));
+        CHECK(std::ifstream(out + "/godot_sprite_frames.png").good());
+        // a one-shot does not loop; a whole-number fps is written as Godot writes it
+        three.fps = 10;
+        CHECK(pp::write_godot(three, false, out + "/godot_once.tres", error));
+        std::string once = read(out + "/godot_once.tres");
+        CHECK(once.find("\"loop\": false") != std::string::npos
+            && once.find("\"speed\": 10.0") != std::string::npos);
+        CHECK(!pp::write_godot(pp::Captured { }, true, out + "/godot_none.tres", error));
+        // only a .tres (its sheet would overwrite a .png); a quote in the name is escaped
+        CHECK(!pp::write_godot(three, true, out + "/godot_walk.png", error)
+            && error.find(".tres") != std::string::npos);
+        CHECK(pp::write_godot(three, true, out + "/godot_say\"hi\".tres", error));
+        CHECK(read(out + "/godot_say\"hi\".tres").find("path=\"godot_say\\\"hi\\\".png\"")
+            != std::string::npos);
+    }
     if (!SDL_Init(SDL_INIT_VIDEO))
     {
         std::printf("capture_test: skipped, no display (%s)\n", SDL_GetError());

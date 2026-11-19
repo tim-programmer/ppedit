@@ -364,9 +364,13 @@ void Editor::run_export(const gp_custom_frame *f)
     namespace fs = std::filesystem;
     fs::path path(export_path);
     export_path.clear();
-    if (!path.has_extension())
+    // its kind's extension, added when another is typed (walk.png for Godot: walk.png.tres)
+    const char *extension = export_kind == ExportKind::Gif ? ".gif"
+        : export_kind == ExportKind::Godot                 ? ".tres"
+                                                           : ".png";
+    if (path.extension() != extension)
     {
-        path += export_gif ? ".gif" : ".png";
+        path += extension;
     }
     const pp::CaptureSettings &s = preview.capture;
     float                      w = static_cast<float>(s.width), h = static_cast<float>(s.height);
@@ -378,8 +382,10 @@ void Editor::run_export(const gp_custom_frame *f)
                           *renderer, reinterpret_cast<pp::gl::GetProc>(f->gpu->gl_get_proc_address),
                           library, key, cam, s, [this](const pp::EmitterDef &e) { return texture(e); },
                           [this](pp::Effect::Running &r) { fill_meshes(*r.system); }, frames, err)
-        && (export_gif ? pp::write_gif(frames, s.background, path.string(), err)
-                       : pp::write_sheet(frames, path.string(), err));
+        && (export_kind == ExportKind::Gif ? pp::write_gif(frames, s.background, path.string(), err)
+                : export_kind == ExportKind::Godot
+                ? pp::write_godot(frames, s.perfect_loop, path.string(), err)
+                : pp::write_sheet(frames, path.string(), err));
     export_failed = !ok;
     export_status = ok
         ? "exported " + std::to_string(frames.images.size()) + " frames to " + path.string()

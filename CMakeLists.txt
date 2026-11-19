@@ -87,6 +87,7 @@ if(BUILD_TESTING)
   add_executable(capture_test tests/capture_test.cpp)
   target_link_libraries(capture_test PRIVATE ppcapture SDL3::SDL3 PNG::PNG
     nlohmann_json::nlohmann_json)
-  add_test(NAME capture_test COMMAND capture_test ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME capture_test COMMAND capture_test ${CMAKE_CURRENT_BINARY_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures)
   set_tests_properties(capture_test PROPERTIES SKIP_RETURN_CODE 77)
 endif()

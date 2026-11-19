@@ -45,5 +45,10 @@ bool write_sheet(const Captured &frames, const std::string &png_path, std::strin
 // An animated GIF that loops. A GIF has no partial transparency: it is drawn over `background`.
 bool write_gif(
     const Captured &frames, Color background, const std::string &path, std::string &error);
+// For Godot (DESIGN.md, step 21): the sheet as <name>.png (and .json) beside `tres_path`, and a
+// SpriteFrames resource there whose "default" animation plays each frame of it at the capture's
+// fps, looping or not: ready for an AnimatedSprite2D.
+bool write_godot(
+    const Captured &frames, bool loop, const std::string &tres_path, std::string &error);
 
 } // namespace pp

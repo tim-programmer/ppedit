@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 
 namespace pp
 {
@@ -251,6 +252,75 @@ bool write_gif(const Captured &f, Color bg, const std::string &path, std::string
     if (!written)
     {
         return fail(error, "cannot write " + path);
+    }
+    return true;
+}
+
+// A string's characters inside Godot's double quotes.
+static std::string godot_quoted(const std::string &s)
+{
+    std::string out;
+    for (char c : s)
+    {
+        if (c == '"' || c == '\\')
+        {
+            out += '\\';
+        }
+        out += c;
+    }
+    return out;
+}
+
+// A float as Godot writes one: always with a point ("12.0", "12.5").
+static std::string godot_float(float v)
+{
+    char text[32];
+    std::snprintf(text, sizeof text, "%.9g", static_cast<double>(v));
+    std::string s = text;
+    return s.find_first_of(".e") == std::string::npos ? s + ".0" : s;
+}
+
+bool write_godot(const Captured &f, bool loop, const std::string &tres_path, std::string &error)
+{
+    namespace fs = std::filesystem;
+    if (fs::path(tres_path).extension() != ".tres")
+    { // (its sheet is <name>.png: a .png named for the resource would be overwritten)
+        return fail(error, "a Godot resource's name ends in .tres");
+    }
+    fs::path sheet = fs::path(tres_path).replace_extension(".png");
+    if (!write_sheet(f, sheet.string(), error))
+    {
+        return false;
+    }
+    uint32_t n = static_cast<uint32_t>(f.images.size());
+    uint32_t columns
+        = static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<double>(n)))); // (as the sheet)
+    std::ostringstream t;
+    t << "[gd_resource type=\"SpriteFrames\" load_steps=" << n + 2 << " format=3]\n\n";
+    // (a path without res:// is relative to this file)
+    t << "[ext_resource type=\"Texture2D\" path=\"" << godot_quoted(sheet.filename().string())
+      << "\" id=\"1_sheet\"]\n\n";
+    for (uint32_t k = 0; k < n; k++)
+    {
+        t << "[sub_resource type=\"AtlasTexture\" id=\"AtlasTexture_" << k << "\"]\n"
+          << "atlas = ExtResource(\"1_sheet\")\n"
+          << "region = Rect2(" << k % columns * f.width << ", " << k / columns * f.height << ", "
+          << f.width << ", " << f.height << ")\n\n";
+    }
+    t << "[resource]\nanimations = [{\n\"frames\": [";
+    for (uint32_t k = 0; k < n; k++)
+    {
+        t << (k ? ", {" : "{") << "\n\"duration\": 1.0,\n\"texture\": SubResource(\"AtlasTexture_"
+          << k << "\")\n}";
+    }
+    t << "],\n\"loop\": " << (loop ? "true" : "false")
+      << ",\n\"name\": &\"default\",\n\"speed\": " << godot_float(f.fps) << "\n}]\n";
+    std::ofstream file(tres_path, std::ios::binary);
+    file << t.str();
+    file.close();
+    if (!file)
+    {
+        return fail(error, "cannot write " + tres_path);
     }
     return true;
 }
