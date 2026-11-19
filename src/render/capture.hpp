@@ -1,0 +1,49 @@
+// Renders an effect off screen, frame by frame, and writes the frames out as a spritesheet or an
+// animated GIF (DESIGN.md, step 20). Needs a current GL context while it captures.
+#pragma once
+
+#include "effect.hpp"
+#include "renderer.hpp"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace pp
+{
+
+struct CaptureSettings
+{
+    uint32_t width = 256, height = 256; // px
+    float    fps = 20;
+    float    seconds = 1;          // from its start (a perfect loop takes one duration instead)
+    bool     perfect_loop = false; // a looping effect: one round of it, once it has settled
+    bool     transparent = true;
+    Color    background { 0.067f, 0.067f, 0.106f, 1 }; // when not transparent; a GIF's always
+};
+
+struct Captured
+{
+    uint32_t                          width = 0, height = 0;
+    float                             fps = 0;
+    std::vector<std::vector<uint8_t>> images; // RGBA, straight alpha, top row first
+};
+
+// Seconds until the first particles an effect made are all gone, with what they start (child and
+// on-death systems): after it, a looping effect looks as it will every round.
+float settle_time(const ParticleSystemDef &def);
+
+// Starts `key` afresh, seed-locked (`on_start` is told of each system, as Effect's is), and renders
+// a frame from `camera` every 1/fps. False, saying why, for settings it cannot capture.
+bool capture(Renderer &renderer, gl::GetProc get_proc, const Library &library,
+    const std::string &key, const Camera &camera, const CaptureSettings &settings,
+    const TextureFor &texture, Effect::StartFn on_start, Captured &out, std::string &error);
+
+// The frames in a grid, as near square as it goes; beside it <name>.json: the frame size, the
+// grid, the fps and each frame's place.
+bool write_sheet(const Captured &frames, const std::string &png_path, std::string &error);
+// An animated GIF that loops. A GIF has no partial transparency: it is drawn over `background`.
+bool write_gif(
+    const Captured &frames, Color background, const std::string &path, std::string &error);
+
+} // namespace pp

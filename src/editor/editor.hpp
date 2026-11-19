@@ -89,6 +89,13 @@ struct Editor
     std::vector<std::pair<std::string, float>> fired; // events triggered since it began, and when
     float view_w = 0; // the viewport's width, logical px (the timeline is as wide)
 
+    // An export the panel asked for (step 20): done in the next draw, where GL is current.
+    std::string export_path;
+    bool        export_gif = false;
+    std::string export_status; // what the last one did
+    bool        export_failed = false;
+    void        run_export(const gp_custom_frame *f);
+
     void           init(const gp_gpu *gpu);
     void           destroy();
     uint64_t       draw(const gp_custom_frame *f);

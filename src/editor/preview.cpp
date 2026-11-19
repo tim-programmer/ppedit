@@ -22,6 +22,17 @@ bool save_preview(const Preview &p, const std::string &effect_path, std::string 
         { "turns", p.turns },
         { "speed", p.speed },
         { "distance", p.distance },
+        { "export",
+            {
+                { "width", p.capture.width },
+                { "height", p.capture.height },
+                { "fps", p.capture.fps },
+                { "seconds", p.capture.seconds },
+                { "perfect_loop", p.capture.perfect_loop },
+                { "transparent", p.capture.transparent },
+                { "background",
+                    { p.capture.background.r, p.capture.background.g, p.capture.background.b } },
+            } },
     };
     std::string   path = preview_path(effect_path);
     std::ofstream f(path, std::ios::binary);
@@ -59,6 +70,23 @@ Preview load_preview(const std::string &effect_path)
         p.turns = j.value("turns", p.turns);
         p.speed = j.value("speed", p.speed);
         p.distance = j.value("distance", p.distance);
+        if (j.contains("export"))
+        { // (out of range values are kept: the capture says what is wrong with them)
+            const nlohmann::json &e = j["export"];
+            pp::CaptureSettings  &c = p.capture;
+            c.width = e.value("width", c.width);
+            c.height = e.value("height", c.height);
+            c.fps = e.value("fps", c.fps);
+            c.seconds = e.value("seconds", c.seconds);
+            c.perfect_loop = e.value("perfect_loop", c.perfect_loop);
+            c.transparent = e.value("transparent", c.transparent);
+            if (e.contains("background"))
+            {
+                const nlohmann::json &b = e["background"];
+                c.background
+                    = { b.at(0).get<float>(), b.at(1).get<float>(), b.at(2).get<float>(), 1 };
+            }
+        }
     }
     catch (const std::exception &)
     {

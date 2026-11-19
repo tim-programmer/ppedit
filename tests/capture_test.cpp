@@ -1,0 +1,264 @@
+// Capture and export (DESIGN.md, step 20), on a hidden window's GL 3.3 context. Without a display
+// it reports itself skipped (77).
+#include "capture.hpp"
+
+#include <SDL3/SDL.h>
+#include <nlohmann/json.hpp>
+#include <png.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+static int failures = 0;
+#define CHECK(c)                                                                                   \
+    do                                                                                             \
+    {                                                                                              \
+        if (!(c))                                                                                  \
+        {                                                                                          \
+            std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c);             \
+            failures++;                                                                            \
+        }                                                                                          \
+    } while (0)
+
+static void *get_proc(const char *name)
+{
+    return reinterpret_cast<void *>(SDL_GL_GetProcAddress(name));
+}
+
+// Looking down -Z, 400 x 300 units, the origin 100 below the middle.
+static pp::Camera camera()
+{
+    pp::Camera c;
+    float      n = 1, fa = 1e4f;
+    float      view[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -100, -1000, 1 };
+    float      proj[16] = { 1 / 200.f, 0, 0, 0, 0, 1 / 150.f, 0, 0, 0, 0, -2 / (fa - n), 0, 0, 0,
+        -(fa + n) / (fa - n), 1 };
+    std::copy(view, view + 16, c.view);
+    std::copy(proj, proj + 16, c.proj);
+    return c;
+}
+
+// A fountain: many particles, so frames of one moment look alike.
+static pp::ParticleSystemDef fountain(bool loop)
+{
+    pp::ParticleSystemDef d;
+    d.duration = 1;
+    d.loop = loop;
+    pp::EmitterDef e;
+    e.rate = 400;
+    e.life = { 0.6f, 1 };
+    e.speed = { 150, 250 };
+    e.spread = 25;
+    e.size = { 8, 12 };
+    e.color_min = { 1, 0.6f, 0.2f, 1 };
+    e.color_max = { 1, 0.9f, 0.5f, 1 };
+    d.emitters = { e };
+    return d;
+}
+
+// How unlike two frames look: the mean difference of their 16 x 16 px blocks' averages. Two
+// moments of a fountain are different particles, so pixel by pixel they never match; its shape
+// does.
+static double look_difference(
+    const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, uint32_t w, uint32_t h)
+{
+    double sum = 0;
+    int    blocks = 0;
+    for (uint32_t by = 0; by + 16 <= h; by += 16)
+    {
+        for (uint32_t bx = 0; bx + 16 <= w; bx += 16)
+        {
+            for (int c = 0; c < 4; c++)
+            {
+                double da = 0, db = 0;
+                for (uint32_t y = by; y < by + 16; y++)
+                {
+                    for (uint32_t x = bx; x < bx + 16; x++)
+                    {
+                        da += a[(y * w + x) * 4 + c];
+                        db += b[(y * w + x) * 4 + c];
+                    }
+                }
+                sum += std::fabs(da - db) / 256;
+                blocks++;
+            }
+        }
+    }
+    return sum / blocks;
+}
+
+int main(int argc, char **argv)
+{
+    std::string out = argc > 1 ? argv[1] : ".";
+    if (!SDL_Init(SDL_INIT_VIDEO))
+    {
+        std::printf("capture_test: skipped, no display (%s)\n", SDL_GetError());
+        return 77;
+    }
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_Window *window
+        = SDL_CreateWindow("capture_test", 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    SDL_GLContext context = window ? SDL_GL_CreateContext(window) : nullptr;
+    if (!context)
+    {
+        std::printf("capture_test: skipped, no GL 3.3 context (%s)\n", SDL_GetError());
+        return 77;
+    }
+    {
+        pp::Renderer renderer(get_proc);
+        CHECK(renderer.error().empty());
+        pp::Library library;
+        library.put("once", fountain(false));
+        library.put("loop", fountain(true));
+        pp::Camera  cam = camera();
+        std::string error;
+        auto        run = [&](const std::string &key, const pp::CaptureSettings &s, pp::Captured &f)
+        { return pp::capture(renderer, get_proc, library, key, cam, s, { }, { }, f, error); };
+
+        // the frame count and size
+        pp::CaptureSettings s;
+        s.width = 64;
+        s.height = 48;
+        s.fps = 10;
+        s.seconds = 1.5f;
+        pp::Captured f;
+        CHECK(run("once", s, f));
+        CHECK(f.images.size() == 15 && f.width == 64 && f.height == 48 && f.fps == 10);
+        CHECK(f.images[5].size() == 64 * 48 * 4);
+
+        // transparent: clear where nothing is, something where the fountain is; solid: opaque
+        bool any = false;
+        for (size_t i = 3; i < f.images[5].size(); i += 4)
+        {
+            any = any || f.images[5][i] > 0;
+        }
+        CHECK(any && f.images[5][3] == 0);
+        s.transparent = false;
+        s.background = { 0, 0, 1, 1 };
+        pp::Captured solid;
+        CHECK(run("once", s, solid));
+        bool opaque = true;
+        for (size_t i = 3; i < solid.images[5].size(); i += 4)
+        {
+            opaque = opaque && solid.images[5][i] == 255;
+        }
+        CHECK(opaque && solid.images[5][0] == 0 && solid.images[5][2] == 255);
+
+        // seed-locked: the same capture twice is the same
+        pp::Captured again;
+        CHECK(run("once", s, again) && again.images == solid.images);
+
+        // a perfect loop: one round once settled, its last frame leading back into its first
+        pp::CaptureSettings l;
+        l.width = 128;
+        l.height = 96;
+        l.perfect_loop = true;
+        pp::Captured loop;
+        CHECK(run("loop", l, loop));
+        CHECK(loop.images.size() == 20);
+        // unsettled (from its start, as a capture of the same length is) it grows: no loop
+        pp::CaptureSettings from_start = l;
+        from_start.perfect_loop = false;
+        pp::Captured grows;
+        CHECK(run("loop", from_start, grows) && grows.images.size() == 20);
+        double ends = look_difference(loop.images.front(), loop.images.back(), 128, 96);
+        double unsettled = look_difference(grows.images.front(), grows.images.back(), 128, 96);
+        std::printf("capture_test: a loop's first and last frames differ by %.2f, unsettled %.2f\n",
+            ends, unsettled);
+        CHECK(ends < 5 && unsettled > 3 * ends); // (measured: about 3 and 16)
+        CHECK(!run("once", l, loop) && error.find("looping") != std::string::npos);
+
+        // negative, zero and huge settings say why
+        pp::CaptureSettings bad = s;
+        bad.fps = -1;
+        CHECK(!run("once", bad, f) && error.find("fps") != std::string::npos);
+        bad.fps = 0;
+        CHECK(!run("once", bad, f) && error.find("fps") != std::string::npos);
+        bad.fps = NAN;
+        CHECK(!run("once", bad, f) && error.find("fps") != std::string::npos);
+        bad = s;
+        bad.seconds = -1;
+        CHECK(!run("once", bad, f) && error.find("seconds") != std::string::npos);
+        bad.seconds = 0;
+        CHECK(!run("once", bad, f) && error.find("seconds") != std::string::npos);
+        bad.seconds = 1e9f;
+        CHECK(!run("once", bad, f) && error.find("frames") != std::string::npos);
+        bad = s;
+        bad.width = 0;
+        CHECK(!run("once", bad, f) && error.find("width") != std::string::npos);
+        bad.width = 100000;
+        CHECK(!run("once", bad, f) && error.find("width") != std::string::npos);
+        bad = s;
+        bad.width = bad.height = 4096;
+        bad.seconds = 100;
+        CHECK(!run("once", bad, f) && error.find("too big") != std::string::npos);
+        CHECK(!run("missing", s, f) && error.find("not loaded") != std::string::npos);
+
+        // deeply nested: systems in systems capture, and settle when all their particles do
+        pp::ParticleSystemDef nested = fountain(true);
+        nested.emitters[0].rate = 20;
+        for (int i = 0; i < 6; i++)
+        {
+            pp::ParticleSystemDef outer = fountain(true);
+            outer.emitters[0].rate = 2;
+            outer.emitters[0].child_system = { nested };
+            nested = outer;
+        }
+        library.put("nested", nested);
+        CHECK(run("nested", s, f) && f.images.size() == 15);
+        CHECK(std::fabs(pp::settle_time(nested) - 7) < 1e-4f); // (seven lives of 1, nested)
+        pp::ParticleSystemDef popping = fountain(true);
+        popping.emitters[0].on_death = { fountain(false) };
+        popping.emitters[0].on_death[0].duration = 0.5f;
+        CHECK(
+            std::fabs(pp::settle_time(popping) - 2.5f) < 1e-4f); // its life, the pop's, its sparks'
+
+        // the sheet: a grid as near square as it goes, and its frame list
+        std::string sheet = out + "/capture_test_sheet.png";
+        CHECK(pp::write_sheet(solid, sheet, error));
+        png_image image { };
+        image.version = PNG_IMAGE_VERSION;
+        CHECK(png_image_begin_read_from_file(&image, sheet.c_str()));
+        CHECK(image.width == 4 * 64 && image.height == 4 * 48);
+        png_image_free(&image);
+        nlohmann::json j = nlohmann::json::parse(std::ifstream(out + "/capture_test_sheet.json"));
+        CHECK(j["columns"] == 4 && j["rows"] == 4 && j["frames"].size() == 15 && j["fps"] == 10);
+        CHECK(j["frames"][5]["x"] == 64 && j["frames"][5]["y"] == 48);
+        CHECK(!pp::write_sheet(pp::Captured { }, sheet, error));
+
+        // the GIF
+        std::string gif = out + "/capture_test.gif";
+        CHECK(pp::write_gif(f, { 0, 0, 0, 1 }, gif, error));
+        char head[6] = { };
+        std::ifstream(gif, std::ios::binary).read(head, 6);
+        CHECK(std::string(head, 6) == "GIF89a");
+        CHECK(!pp::write_gif(f, { }, out + "/no/such/folder/x.gif", error));
+        // at 30 fps (3 1/3 hundredths a frame), 30 frames still last one second
+        pp::Captured thirty { 8, 8, 30,
+            std::vector<std::vector<uint8_t>>(30, std::vector<uint8_t>(8 * 8 * 4)) };
+        CHECK(pp::write_gif(thirty, { }, gif, error));
+        std::ifstream in(gif, std::ios::binary);
+        std::string   bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        int           total = 0;
+        for (size_t i = 0; i + 5 < bytes.size(); i++)
+        { // each frame's graphic control extension: 21 F9 04, flags, the delay (little-endian)
+            if (bytes[i] == '\x21' && bytes[i + 1] == '\xF9' && bytes[i + 2] == '\x04')
+            {
+                total
+                    += static_cast<uint8_t>(bytes[i + 4]) | static_cast<uint8_t>(bytes[i + 5]) << 8;
+            }
+        }
+        CHECK(total == 100);
+    }
+    SDL_GL_DestroyContext(context);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    std::printf("capture_test: %d failed\n", failures);
+    return failures ? 1 : 0;
+}

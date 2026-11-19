@@ -3,6 +3,8 @@
 // effect dialog nor an effect called "<name>.preview" takes it for an effect).
 #pragma once
 
+#include "capture.hpp"
+
 #include <string>
 
 struct Preview
@@ -13,12 +15,13 @@ struct Preview
         Circle, // the transform set along a horizontal circle each frame: a wand's swirl
         Fly,    // a velocity, back to the start past `distance`: a firebolt
     };
-    Motion motion = Motion::Still;
-    float  height = 150;   // of the circle, and of the flight
-    float  radius = 80;    // circle
-    float  turns = 0.75f;  // circle, a second
-    float  speed = 400;    // fly, units a second along +X
-    float  distance = 900; // fly
+    Motion              motion = Motion::Still;
+    float               height = 150;   // of the circle, and of the flight
+    float               radius = 80;    // circle
+    float               turns = 0.75f;  // circle, a second
+    float               speed = 400;    // fly, units a second along +X
+    float               distance = 900; // fly
+    pp::CaptureSettings capture;        // the export's (step 20)
 };
 
 // "dir/fire.json" -> "dir/fire.preview"

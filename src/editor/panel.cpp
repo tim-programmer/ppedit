@@ -1385,6 +1385,59 @@ Element Panel::render(Ctx)
     rows.push_back(number("fly speed", &ed->preview.speed, 20, 0, 1e5f));
     rows.push_back(number("fly distance", &ed->preview.distance, 50, 10, 1e5f));
 
+    rows.push_back(heading("Export"));
+    rows.push_back(text("frames of it, held still, from the view's camera: a sheet (PNG and JSON) "
+                        "or a GIF (on the background)")
+            .text_size(12)
+            .text_color(SUBTEXT));
+    pp::CaptureSettings &cs = ed->preview.capture;
+    rows.push_back(number("width px", &cs.width, 16, 1, 4096));
+    rows.push_back(number("height px", &cs.height, 16, 1, 4096));
+    rows.push_back(number("fps", &cs.fps, 1, 1, 120));
+    rows.push_back(toggle("perfect loop", &cs.perfect_loop));
+    if (!cs.perfect_loop) // (a perfect loop takes one round of a looping effect)
+    {
+        rows.push_back(number("seconds", &cs.seconds, 0.25f, 0.05f, 100));
+    }
+    rows.push_back(toggle("transparent", &cs.transparent));
+    color(rows, "background", &cs.background);
+    auto export_button = [](const char *label, bool gif)
+    {
+        return small_button(label).on_click(
+            [gif](Panel &self, Ctx cx)
+            {
+                std::string name = std::filesystem::path(self.ed->key).stem().string();
+                std::string start = self.dialog_start("exports") + "/"
+                    + (name.empty() || name[0] == '(' ? "effect" : name) + (gif ? ".gif" : ".png");
+                auto chosen = [gif](Panel &self, Ctx cx, const FileChoice &c)
+                {
+                    if (c.error)
+                    {
+                        self.show(false, c.error, cx);
+                    }
+                    else if (c.count)
+                    {
+                        self.remember("exports", c.paths[0]);
+                        self.ed->export_path = c.paths[0];
+                        self.ed->export_gif = gif;
+                    }
+                };
+                if (gif)
+                {
+                    cx.save_file_dialog({ { "GIF", "gif" } }, start.c_str(), chosen);
+                }
+                else
+                {
+                    cx.save_file_dialog({ { "PNG sheet", "png" } }, start.c_str(), chosen);
+                }
+            });
+    };
+    rows.push_back(div()
+            .flex_row()
+            .gap(6)
+            .child(export_button("Export sheet...", false))
+            .child(export_button("Export GIF...", true)));
+
     if (path.empty())
     {
         rows.push_back(heading("System"));

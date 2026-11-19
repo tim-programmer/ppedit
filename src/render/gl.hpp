@@ -43,6 +43,7 @@ enum : unsigned
     TEXTURE_WRAP_T = 0x2803,
     LINEAR = 0x2601,
     CLAMP_TO_EDGE = 0x812F,
+    FRAMEBUFFER_COMPLETE = 0x8CD5,
 };
 
 #define PP_GL_FUNCS(X)                                                                             \
@@ -98,7 +99,9 @@ enum : unsigned
     X(void, Enable, unsigned)                                                                      \
     X(void, Disable, unsigned)                                                                     \
     X(void, BlendFunc, unsigned, unsigned)                                                         \
-    X(void, DepthMask, unsigned char)
+    X(void, DepthMask, unsigned char)                                                              \
+    X(void, ReadPixels, int, int, int, int, unsigned, unsigned, void *)                            \
+    X(unsigned, CheckFramebufferStatus, unsigned)
 
 struct Functions
 {

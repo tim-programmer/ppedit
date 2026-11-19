@@ -42,6 +42,11 @@ FetchContent_Declare(assimp
   GIT_REPOSITORY https://github.com/assimp/assimp.git
   GIT_TAG a79ff6bbce54d3e01186a918dc6374ed55317426)
 FetchContent_MakeAvailable(assimp)
+# gif-h: one header, the GIF export's encoder.
+FetchContent_Declare(gifh
+  GIT_REPOSITORY https://github.com/charlietangora/gif-h.git
+  GIT_TAG 05dd65662f03f10880070f1a673f271a267b2fe8)
+FetchContent_MakeAvailable(gifh)
 
 # The particle runtime a game embeds (DESIGN.md): no UI, no GL.
 add_library(ppruntime STATIC src/runtime/math.cpp src/runtime/emitter.cpp src/runtime/affector.cpp
@@ -54,13 +59,21 @@ add_library(pprender STATIC src/render/renderer.cpp)
 target_include_directories(pprender PUBLIC src/render)
 target_link_libraries(pprender PUBLIC ppruntime)
 
+# Captures an effect to frames and writes them out (the editor's export): apart from pprender, so
+# a game that only draws needs no libpng.
+add_library(ppcapture STATIC src/render/capture.cpp)
+target_include_directories(ppcapture PUBLIC src/render)
+target_include_directories(ppcapture SYSTEM PRIVATE ${gifh_SOURCE_DIR})
+target_link_libraries(ppcapture PUBLIC pprender PRIVATE PNG::PNG nlohmann_json::nlohmann_json)
+
 add_executable(ppedit src/editor/main.cpp src/editor/panel.cpp src/editor/mesh_import.cpp
   src/editor/preview.cpp src/editor/settings.cpp)
-target_link_libraries(ppedit PRIVATE pprender gpuic::gpuic assimp nlohmann_json::nlohmann_json)
+target_link_libraries(ppedit PRIVATE ppcapture gpuic::gpuic assimp nlohmann_json::nlohmann_json)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(ppruntime PRIVATE -Wall -Wextra)
   target_compile_options(pprender PRIVATE -Wall -Wextra)
+  target_compile_options(ppcapture PRIVATE -Wall -Wextra)
   target_compile_options(ppedit PRIVATE -Wall -Wextra)
 endif()
 
@@ -70,4 +83,10 @@ if(BUILD_TESTING)
   target_link_libraries(runtime_test PRIVATE ppruntime)
   add_test(NAME runtime_test COMMAND runtime_test ${CMAKE_CURRENT_BINARY_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/examples/effects)
+  # rendering needs a display: without one it reports itself skipped
+  add_executable(capture_test tests/capture_test.cpp)
+  target_link_libraries(capture_test PRIVATE ppcapture SDL3::SDL3 PNG::PNG
+    nlohmann_json::nlohmann_json)
+  add_test(NAME capture_test COMMAND capture_test ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(capture_test PROPERTIES SKIP_RETURN_CODE 77)
 endif()

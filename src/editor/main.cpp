@@ -312,6 +312,10 @@ uint64_t Editor::draw(const gp_custom_frame *f)
 {
     uint64_t out = 0;
     view_w = f->width;
+    if (renderer && !export_path.empty())
+    {
+        run_export(f);
+    }
     if (renderer)
     {
         if (tw != f->px_width || th != f->px_height)
@@ -351,6 +355,35 @@ uint64_t Editor::draw(const gp_custom_frame *f)
         logged = true;
     }
     return out;
+}
+
+// Captures the opened effect, still at the origin, from the view's camera at the export's size
+// (in 2D at the same scale), and writes the sheet or the GIF.
+void Editor::run_export(const gp_custom_frame *f)
+{
+    namespace fs = std::filesystem;
+    fs::path path(export_path);
+    export_path.clear();
+    if (!path.has_extension())
+    {
+        path += export_gif ? ".gif" : ".png";
+    }
+    const pp::CaptureSettings &s = preview.capture;
+    float                      w = static_cast<float>(s.width), h = static_cast<float>(s.height);
+    pp::Camera   cam = flat ? flat_camera(pan_x, pan_y, zoom, w, h)
+                            : orbit_camera(yaw, pitch, distance, w / std::max(h, 1.f));
+    pp::Captured frames;
+    std::string  err;
+    bool         ok = pp::capture(
+                          *renderer, reinterpret_cast<pp::gl::GetProc>(f->gpu->gl_get_proc_address),
+                          library, key, cam, s, [this](const pp::EmitterDef &e) { return texture(e); },
+                          [this](pp::Effect::Running &r) { fill_meshes(*r.system); }, frames, err)
+        && (export_gif ? pp::write_gif(frames, s.background, path.string(), err)
+                       : pp::write_sheet(frames, path.string(), err));
+    export_failed = !ok;
+    export_status = ok
+        ? "exported " + std::to_string(frames.images.size()) + " frames to " + path.string()
+        : "export failed: " + err;
 }
 
 // The viewport's pointer: in 3D dragging orbits, in 2D it pans; the wheel zooms. `self` is the
@@ -712,6 +745,10 @@ Element Editor::render(Ctx)
                       .child(texture_error.empty()
                               ? nullptr
                               : text(texture_error.c_str()).text_size(13).text_color(RED))
+                      .child(export_status.empty() ? nullptr
+                                                   : text(export_status.c_str())
+                                                         .text_size(13)
+                                                         .text_color(export_failed ? RED : SUBTEXT))
                       .children(event_buttons));
     auto viewport = gpuic::custom(custom)
                         .flex_1()

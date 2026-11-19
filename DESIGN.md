@@ -441,6 +441,15 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
     an animated GIF (an encoder fetched with FetchContent). A "perfect loop" option captures one
     loop's length after a pre-run long enough that the end matches the start. Tests: the frame
     count and size; the first and last frames of a loop capture differ by less than a threshold.
+    Built as `ppcapture` (apart from `pprender`, so a game that only draws needs no libpng): a
+    seed-locked copy of the chain, held still at the origin, drawn into its own framebuffer and read
+    back (straight alpha). A perfect loop (a looping effect only) first runs its settle time (its
+    longest life, with what its child and on-death systems add), then one duration, so the frame
+    after the last is the first again. A GIF is drawn over the background (it has no partial
+    transparency). The settings are in the panel's Export section, kept in the `.preview` file.
+    The image tests are `capture_test`, on a hidden SDL3 window; without a display it is skipped.
+    Two moments of a random effect are different particles, so a loop's ends are compared by their
+    look (16 px blocks' averages), against a capture that has not settled.
 21. **Godot, baked.** From step 20's capture: the spritesheet and a Godot `SpriteFrames` resource
     (`.tres`) naming its frames and speed, ready for an `AnimatedSprite2D`. Exact to the editor,
     but a recording. Tests: the `.tres` written for a small fixed capture matches a golden file in
