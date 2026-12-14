@@ -276,7 +276,10 @@ GodotScene godot_scene(
         }
         if (!(rate && per_second > 0) && burst == 0)
         {
-            report.push_back(label + ": emits nothing: left out");
+            report.push_back(label
+                + (e.rate_per_unit > 0
+                        ? ": rate per unit (distance emission): not carried, left out"
+                        : ": emits nothing: left out"));
             continue;
         }
         bool one_shot = !(rate && per_second > 0);
@@ -398,7 +401,9 @@ GodotScene godot_scene(
         Vec3               gravity;
         float              damping = 0, mean_speed = std::fabs(e.speed.min + e.speed.max) / 2;
         const Ramp<Color> *color_ramp = nullptr;
+        bool               color_multiply = false;
         const Ramp<float> *size_ramp = nullptr;
+        bool               size_multiply = false;
         for (const AffectorDef &a : e.affectors)
         {
             if (!affector_enabled(a))
@@ -424,16 +429,19 @@ GodotScene godot_scene(
             else if (auto *c = std::get_if<ColorRamp>(&a))
             {
                 color_ramp = &c->ramp;
+                color_multiply = c->multiply;
             }
             else if (auto *s = std::get_if<SizeRamp>(&a))
             {
                 size_ramp = &s->ramp;
+                size_multiply = s->multiply;
             }
             else
             {
                 static const char *const names[] = { "gravity", "drag", "color ramp", "size ramp",
                     "wind", "turbulence", "attractor", "flocking", "spin ramp", "size by speed",
-                    "color by speed", "limit speed", "collide" };
+                    "color by speed", "limit speed", "collide", "vortex" };
+                static_assert(std::size(names) == std::variant_size_v<AffectorDef>);
                 left.push_back(std::string(names[a.index()]));
             }
         }
@@ -466,8 +474,18 @@ GodotScene godot_scene(
         }
         float unit = flat ? 1 / std::max(frame_w, 1.f) : 1;
         if (size_ramp && !size_ramp->empty())
-        { // (it sets the size: the curve is the size)
-            m += "scale_min = " + godot_float(unit) + "\nscale_max = " + godot_float(unit) + "\n";
+        {
+            if (size_multiply)
+            {
+                m += "scale_min = " + godot_float(std::min(e.size.min, e.size.max) * unit)
+                    + "\nscale_max = " + godot_float(std::max(e.size.min, e.size.max) * unit)
+                    + "\n";
+            }
+            else
+            { // (it sets the size: the curve is the size)
+                m += "scale_min = " + godot_float(unit) + "\nscale_max = " + godot_float(unit)
+                    + "\n";
+            }
             m += "scale_curve = " + res.curve(*size_ramp, 1) + "\n";
         }
         else
@@ -476,7 +494,21 @@ GodotScene godot_scene(
                 + "\nscale_max = " + godot_float(std::max(e.size.min, e.size.max) * unit) + "\n";
         }
         if (color_ramp && !color_ramp->empty())
-        { // (it sets the color: Godot's multiplies it, so the start color is white)
+        {
+            if (color_multiply)
+            {
+                if (e.color_min.r == e.color_max.r && e.color_min.g == e.color_max.g
+                    && e.color_min.b == e.color_max.b && e.color_min.a == e.color_max.a)
+                {
+                    m += "color = " + color(e.color_min) + "\n";
+                }
+                else
+                {
+                    m += "color_initial_ramp = "
+                        + res.gradient({ { 0.f, e.color_min }, { 1.f, e.color_max } }) + "\n";
+                }
+            }
+            // (non-multiplying sets the color: Godot's multiplies it, so the start color is white)
             m += "color_ramp = " + res.gradient(*color_ramp) + "\n";
         }
         else if (e.color_min.r == e.color_max.r && e.color_min.g == e.color_max.g
@@ -587,7 +619,7 @@ GodotScene godot_scene(
             {
                 quad += "orientation = 1\n";
             }
-            if (e.blend == Blend::Alpha)
+            if (e.blend == Blend::Alpha || e.blend == Blend::Hybrid)
             {
                 node += "draw_order = 2\n";
             }
@@ -596,13 +628,33 @@ GodotScene godot_scene(
                 + ", " + godot_num(2 * reach) + ")\nprocess_material = " + process
                 + "\ndraw_pass_1 = " + res.sub("QuadMesh", quad) + "\n";
         }
+        if (e.rate_per_unit > 0)
+        {
+            left.push_back("rate per unit (distance emission)");
+        }
         if (!e.on_death.empty())
         {
             left.push_back("its on-death system");
         }
+        if (!e.on_collide.empty())
+        {
+            left.push_back("its on-collide system");
+        }
         if (e.trail.length)
         {
             left.push_back("its ribbon trail");
+        }
+        if (e.blend == Blend::Hybrid)
+        {
+            left.push_back("hybrid fire-to-smoke blend (as alpha)");
+        }
+        if (e.texture.path.empty() && e.sprite != Sprite::SoftDot)
+        {
+            left.push_back("procedural sprite shape (soft dot instead)");
+        }
+        if (e.intensity != 1.f)
+        {
+            left.push_back("HDR intensity");
         }
         nodes += node;
         for (const std::string &l : left)

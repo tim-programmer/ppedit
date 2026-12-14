@@ -1965,9 +1965,297 @@ static void test_phase1_metadata_and_toggles()
     CHECK(!pp::from_json(deep, bad, error)); // deeply nested rejected cleanly
 }
 
+static void test_phase2_features()
+{
+    // 1. Multiply ColorRamp & SizeRamp preserve initial per-particle base_color / base_size.
+    {
+        pp::EmitterDef e;
+        e.rate = 0;
+        e.bursts = { { 0, 1 } };
+        e.life = { 1, 1 };
+        e.speed = { 0, 0 };
+        e.size = { 10, 10 };
+        e.color_min = e.color_max = { 0.5f, 0.25f, 1.f, 0.8f };
+        pp::ColorRamp cr;
+        cr.multiply = true;
+        cr.ramp.stops = { { 0, { 1, 1, 1, 1 } }, { 1, { 1, 0, 0, 0 } } };
+        pp::SizeRamp sr;
+        sr.multiply = true;
+        sr.ramp.stops = { { 0, 2 }, { 1, 0 } };
+        e.affectors = { cr, sr };
+        pp::ParticleSystemDef d;
+        d.duration = 2;
+        d.emitters = { e };
+        pp::ParticleSystem s(d);
+        run(s, 0.55f); // step 11 evaluates affectors at age == 0.50
+        CHECK(s.emitters()[0].particles().size() == 1);
+        const pp::Particle &p = s.emitters()[0].particles()[0];
+        CHECK(near(p.color.r, 0.5f) && near(p.color.g, 0.125f) && near(p.color.b, 0.5f)
+            && near(p.color.a, 0.4f));
+        CHECK(near(p.size, 10.f)); // base_size 10 * ramp(0.5)=1.0, never compounding across steps
+    }
+
+    // 2. Smooth Ramp cubic Hermite interpolation vs linear.
+    {
+        pp::Ramp<float> lin;
+        lin.stops = { { 0, 0 }, { 1, 1 } };
+        pp::Ramp<float> sm = lin;
+        sm.smooth = true;
+        CHECK(near(lin.at(0.25f), 0.25f));
+        CHECK(near(sm.at(0.25f), 0.15625f));
+        CHECK(near(sm.at(0.5f), 0.5f));
+        CHECK(near(sm.at(0.75f), 0.84375f));
+    }
+
+    // 3. 32^3 curl Turbulence: divergence-free across octaves, speed=0 is static, speed>0 varies.
+    {
+        auto         t_static = pp::make_affector(pp::Turbulence { 50, 0.05f, 3, 0.f });
+        auto         t_scroll = pp::make_affector(pp::Turbulence { 50, 0.05f, 3, 2.f });
+        pp::Particle a, b;
+        a.position = b.position = { 12.3f, -7.5f, 4.1f };
+        a.age = 0.1f;
+        b.age = 1.5f;
+        t_static->apply(a, 0.05f);
+        t_static->apply(b, 0.05f);
+        CHECK(near(a.acceleration, b.acceleration));
+        a.acceleration = b.acceleration = { };
+        t_scroll->apply(a, 0.05f);
+        t_scroll->apply(b, 0.05f);
+        CHECK(!near(a.acceleration, b.acceleration));
+        // Zero / negative / huge octaves remain finite and bounded.
+        for (int oct : { -5, 0, 1, 4, 100 })
+        {
+            auto         t = pp::make_affector(pp::Turbulence { 40, 0.05f, oct, 1.f });
+            pp::Particle q;
+            q.position = { 5, 6, 7 };
+            t->apply(q, 0.05f);
+            CHECK(std::isfinite(q.acceleration.x) && std::isfinite(q.acceleration.y)
+                && std::isfinite(q.acceleration.z));
+            CHECK(pp::length(q.acceleration) <= 40.f * 1.75f);
+        }
+    }
+
+    // 4. Vortex affector: tangential swirl + inward pull + safe center & zero axis.
+    {
+        auto         vx = pp::make_affector(pp::Vortex { { 0, 0, 0 }, { 0, 1, 0 }, 100, 20, 1 });
+        pp::Particle p;
+        p.position = { 10, 0, 0 };
+        vx->apply(p, 0.05f);
+        CHECK(p.acceleration.z < -1.f);  // (0,1,0) x (1,0,0) = (0,0,-1)
+        CHECK(p.acceleration.x < -0.5f); // inward pull towards origin
+        CHECK(near(p.acceleration.y, 0.f));
+
+        // Center (zero distance) and zero axis produce finite zero/safe acceleration.
+        pp::Particle at_axis;
+        at_axis.position = { 0, 5, 0 };
+        vx->apply(at_axis, 0.05f);
+        CHECK(near(at_axis.acceleration, { 0, 0, 0 }));
+        auto vx_zero = pp::make_affector(pp::Vortex { { 0, 0, 0 }, { 0, 0, 0 }, 100, 0, -5 });
+        pp::Particle q;
+        q.position = { 10, 0, 0 };
+        vx_zero->apply(q, 0.05f);
+        CHECK(std::isfinite(q.acceleration.x) && std::isfinite(q.acceleration.z));
+    }
+
+    // 5. on_collide sub-emitter spawns on Collide hit and obeys max_systems cap.
+    {
+        pp::ParticleSystemDef splash;
+        splash.duration = 0.5f;
+        pp::EmitterDef se;
+        se.rate = 0;
+        se.bursts = { { 0, 5 } };
+        se.life = { 0.4f, 0.4f };
+        splash.emitters = { se };
+
+        pp::EmitterDef drop;
+        drop.rate = 0;
+        drop.bursts = { { 0, 2 } };
+        drop.life = { 2, 2 };
+        drop.offset = { 0, 10, 0 };
+        drop.speed = { 0, 0 };
+        drop.affectors = { pp::Gravity { { 0, -400, 0 } },
+            pp::Collide { { 0, 0, 0 }, { 0, 1, 0 }, 0.3f, 0.1f, true } };
+        drop.on_collide = { splash };
+
+        pp::ParticleSystemDef d;
+        d.duration = 2;
+        d.max_systems = 1; // cap to 1 collide system even though 2 drops hit
+        d.emitters = { drop };
+        pp::ParticleSystem s(d);
+        run(s, 0.35f);
+        CHECK(s.emitters()[0].particles().empty());
+        CHECK(s.emitters()[0].collide_systems().size() == 1);
+        CHECK(s.system_count() == 1 && s.particle_count() == 6); // 1 sub-system + its 5 particles
+    }
+
+    // 6. rate_per_unit distance emission: still spawns 0, moving spawns ~rate*distance, teleport 0.
+    {
+        pp::EmitterDef e;
+        e.rate = 0;
+        e.rate_per_unit = 0.5f;
+        e.life = { 5, 5 };
+        e.speed = { 0, 0 };
+        pp::ParticleSystemDef d;
+        d.duration = 5;
+        d.emitters = { e };
+
+        pp::ParticleSystem still(d);
+        run(still, 1.f);
+        CHECK(still.particle_count() == 0);
+
+        pp::ParticleSystem mover(d);
+        mover.set_transform({ 0, 0, 0 }, { });
+        mover.update(pp::FixedStep::dt);
+        for (int i = 1; i <= 20; i++)
+        {
+            mover.set_transform({ static_cast<float>(i) * 5.f, 0, 0 }, { });
+            mover.update(pp::FixedStep::dt);
+        }
+        CHECK(mover.particle_count() == 50); // 100 units * 0.5 / unit
+        mover.teleport({ 2000, 0, 0 }, { });
+        mover.set_transform({ 2000, 0, 0 }, { });
+        mover.update(pp::FixedStep::dt);
+        CHECK(mover.particle_count() == 50); // teleport adds 0
+    }
+
+    // 7. Flipbook OverLife sets fractional frame_t for cross-fading.
+    {
+        pp::EmitterDef e;
+        e.rate = 0;
+        e.bursts = { { 0, 1 } };
+        e.life = { 1, 1 };
+        e.texture.columns = 2;
+        e.texture.rows = 2;
+        e.texture.frames = pp::Frames::OverLife;
+        pp::ParticleSystemDef d;
+        d.duration = 2;
+        d.emitters = { e };
+        pp::ParticleSystem s(d);
+        run(s, 0.15f); // 0.15 * 4 = 0.6 -> frame 0, frame_t = 0.6
+        CHECK(s.emitters()[0].particles().size() == 1);
+        const pp::Particle &p = s.emitters()[0].particles()[0];
+        CHECK(p.frame == 0 && near(p.frame_t, 0.6f));
+    }
+
+    // 8. Trail::min_distance skips appending until particle moves at least min_distance.
+    {
+        pp::EmitterDef e;
+        e.rate = 0;
+        e.bursts = { { 0, 1 } };
+        e.life = { 2, 2 };
+        e.speed = { 20, 20 }; // 1 unit per 0.05s step
+        e.trail.length = 20;
+        e.trail.min_distance = 10.f;
+        e.trail.flat = true;
+        pp::ParticleSystemDef d;
+        d.duration = 2;
+        d.emitters = { e };
+        pp::ParticleSystem s(d);
+        run(s, 0.25f); // 5 units total -> still only the spawn point
+        CHECK(s.emitters()[0].trails().size() == 1 && s.emitters()[0].trails()[0].size() == 1);
+        run(s, 0.30f); // 11 units total -> appended 1 new point
+        CHECK(s.emitters()[0].trails()[0].size() == 2);
+    }
+
+    // 9. JSON round-trip & edge inputs (negative, zero, huge, deeply nested).
+    {
+        pp::ParticleSystemDef def;
+        def.duration = 3;
+        pp::EmitterDef e;
+        e.blend = pp::Blend::Hybrid;
+        e.sprite = pp::Sprite::Star;
+        e.intensity = 2.5f;
+        e.stretch = 0.15f;
+        e.rate_per_unit = 0.4f;
+        e.trail.length = 6;
+        e.trail.min_distance = 3.5f;
+        e.trail.flat = true;
+        pp::ColorRamp cr;
+        cr.multiply = true;
+        cr.ramp.smooth = true;
+        cr.ramp.stops = { { 0, { 1, 1, 1, 1 } }, { 1, { 1, 0.5f, 0, 0 } } };
+        pp::SizeRamp sr;
+        sr.multiply = true;
+        sr.ramp.smooth = true;
+        sr.ramp.stops = { { 0, 1 }, { 1, 0 } };
+        e.affectors = { cr, sr, pp::Turbulence { 80, 0.04f, 3, 1.5f },
+            pp::Vortex { { 1, 2, 3 }, { 0, 1, 0 }, 240, 35, 12 } };
+        pp::ParticleSystemDef hit;
+        hit.duration = 0.5f;
+        hit.emitters = { pp::EmitterDef { } };
+        e.on_collide = { hit };
+        e.on_collide_inherit = 0.35f;
+        def.emitters = { e };
+
+        std::string           text = pp::to_json(def);
+        pp::ParticleSystemDef back;
+        std::string           error;
+        CHECK(pp::from_json(text, back, error));
+        const pp::EmitterDef &be = back.emitters[0];
+        CHECK(be.blend == pp::Blend::Hybrid && be.sprite == pp::Sprite::Star
+            && near(be.intensity, 2.5f) && near(be.stretch, 0.15f) && near(be.rate_per_unit, 0.4f));
+        CHECK(be.trail.length == 6 && near(be.trail.min_distance, 3.5f) && be.trail.flat);
+        CHECK(be.on_collide.size() == 1 && near(be.on_collide_inherit, 0.35f));
+        CHECK(std::get<pp::ColorRamp>(be.affectors[0]).multiply
+            && std::get<pp::ColorRamp>(be.affectors[0]).ramp.smooth);
+        CHECK(std::get<pp::SizeRamp>(be.affectors[1]).multiply
+            && std::get<pp::SizeRamp>(be.affectors[1]).ramp.smooth);
+        CHECK(std::get<pp::Turbulence>(be.affectors[2]).octaves == 3
+            && near(std::get<pp::Turbulence>(be.affectors[2]).speed, 1.5f));
+        CHECK(near(std::get<pp::Vortex>(be.affectors[3]).strength, 240.f)
+            && near(std::get<pp::Vortex>(be.affectors[3]).pull, 35.f));
+
+        // Backward compatibility: defaults omitted.
+        std::string plain = pp::to_json(one_emitter(10, 1, 2));
+        CHECK(plain.find("\"sprite\"") == std::string::npos);
+        CHECK(plain.find("\"intensity\"") == std::string::npos);
+        CHECK(plain.find("\"stretch\"") == std::string::npos);
+        CHECK(plain.find("\"rate_per_unit\"") == std::string::npos);
+        CHECK(plain.find("\"on_collide\"") == std::string::npos);
+        CHECK(plain.find("\"smooth\"") == std::string::npos);
+
+        // Edge JSON inputs: negative, zero, huge, invalid enums, deeply nested on_collide.
+        pp::ParticleSystemDef edge;
+        CHECK(pp::from_json(
+            R"({"emitters":[{"rate_per_unit":-10,"intensity":-5,"stretch":-2,"trail":{"length":4,"min_distance":-3},"affectors":[{"type":"turbulence","octaves":-4,"speed":-2},{"type":"vortex","axis":[0,0,0],"min_distance":0}]}]})",
+            edge, error));
+        pp::ParticleSystem esys(edge);
+        esys.set_transform({ 50, 0, 0 }, { });
+        run(esys, 0.2f); // no NaN / crash
+
+        CHECK(pp::from_json(
+            R"({"emitters":[{"max_particles":20,"rate":0,"rate_per_unit":1e9,"intensity":1e9,"affectors":[{"type":"turbulence","octaves":9999}]}]})",
+            edge, error));
+        pp::ParticleSystem hsys(edge);
+        hsys.set_transform({ 0, 0, 0 }, { });
+        hsys.update(pp::FixedStep::dt);
+        hsys.set_transform({ 100, 0, 0 }, { });
+        hsys.update(pp::FixedStep::dt);
+        CHECK(hsys.particle_count() <= 20);
+
+        CHECK(!pp::from_json(R"({"emitters":[{"sprite":"bogus"}]})", edge, error));
+        CHECK(!pp::from_json(R"({"emitters":[{"blend":"bogus"}]})", edge, error));
+        CHECK(!pp::from_json(
+            R"({"emitters":[{"rate_ramp":{"smooth":true,"stops":"bad"}}]})", edge, error));
+
+        std::string deep = R"({"emitters":[{"on_collide":)";
+        for (int i = 0; i < 20; i++)
+        {
+            deep += R"({"emitters":[{"on_collide":)";
+        }
+        deep += "{}";
+        for (int i = 0; i < 21; i++)
+        {
+            deep += "}]}";
+        }
+        CHECK(!pp::from_json(deep, edge, error));
+    }
+}
+
 int main(int argc, char **argv)
 {
     test_phase1_metadata_and_toggles();
+    test_phase2_features();
     test_seek_and_seed(argc > 1 ? argv[1] : ".");
     test_chains(argc > 1 ? argv[1] : ".");
     if (argc > 2)

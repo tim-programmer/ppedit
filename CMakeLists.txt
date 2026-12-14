@@ -55,7 +55,7 @@ target_include_directories(ppruntime PUBLIC src/runtime)
 target_link_libraries(ppruntime PRIVATE nlohmann_json::nlohmann_json)
 
 # Draws running systems with OpenGL 3.3, into the caller's framebuffer.
-add_library(pprender STATIC src/render/renderer.cpp)
+add_library(pprender STATIC src/render/renderer.cpp src/render/bloom.cpp)
 target_include_directories(pprender PUBLIC src/render)
 target_link_libraries(pprender PUBLIC ppruntime)
 

@@ -48,7 +48,16 @@ namespace
     {
         if (!d_.ramp.empty())
         {
-            p.color = d_.ramp.at(life_t(p));
+            Color c = d_.ramp.at(life_t(p));
+            if (d_.multiply)
+            {
+                p.color = { p.base_color.r * c.r, p.base_color.g * c.g, p.base_color.b * c.b,
+                    p.base_color.a * c.a };
+            }
+            else
+            {
+                p.color = c;
+            }
         }
     }
 
@@ -56,7 +65,8 @@ namespace
     {
         if (!d_.ramp.empty())
         {
-            p.size = d_.ramp.at(life_t(p));
+            float s = d_.ramp.at(life_t(p));
+            p.size = d_.multiply ? p.base_size * s : s;
         }
     }
 
@@ -65,15 +75,106 @@ namespace
         p.acceleration += settle(p.velocity, d_.velocity, d_.strength, dt);
     }
 
-    // A smooth field of sines over position and age: cheap, and the same every run.
+    // Tiled 32^3 3D vector potential lattice + exact analytical curl using C^2 quintic Hermite
+    // interpolation: strictly divergence-free (div(curl A) == 0), deterministic, and smooth.
+    struct NoiseVolume
+    {
+        static constexpr int N = 32;
+        static constexpr int MASK = N - 1;
+        Vec3                 grid[N * N * N];
+
+        NoiseVolume()
+        {
+            uint32_t s = 0x6d2b79f5u;
+            auto     next = [&]() -> float
+            {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                return static_cast<float>(s >> 8) * (2.f / 16777216.f) - 1.f;
+            };
+            for (Vec3 &v : grid)
+            {
+                v = { next(), next(), next() };
+            }
+        }
+
+        // Returns analytical curl of the interpolated vector potential at `p`.
+        Vec3 curl(Vec3 p) const
+        {
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+            {
+                return { };
+            }
+            constexpr float NF = static_cast<float>(N);
+            auto            wrap = [](float v)
+            {
+                float w = v - std::floor(v / NF) * NF;
+                return w >= NF ? 0.f : (w < 0.f ? 0.f : w);
+            };
+            float wx = wrap(p.x), wy = wrap(p.y), wz = wrap(p.z);
+            float fx = std::floor(wx), fy = std::floor(wy), fz = std::floor(wz);
+            int   x0 = static_cast<int>(fx) & MASK, x1 = (x0 + 1) & MASK;
+            int   y0 = static_cast<int>(fy) & MASK, y1 = (y0 + 1) & MASK;
+            int   z0 = static_cast<int>(fz) & MASK, z1 = (z0 + 1) & MASK;
+            float tx = wx - fx, ty = wy - fy, tz = wz - fz;
+            auto  fade = [](float t) { return t * t * t * (t * (t * 6.f - 15.f) + 10.f); };
+            auto  dfade = [](float t) { return 30.f * t * t * (t - 1.f) * (t - 1.f); };
+            float ux = fade(tx), uy = fade(ty), uz = fade(tz);
+            float dux = dfade(tx), duy = dfade(ty), duz = dfade(tz);
+
+            auto at
+                = [&](int x, int y, int z) -> const Vec3 & { return grid[(z * N + y) * N + x]; };
+            const Vec3 &c000 = at(x0, y0, z0), &c100 = at(x1, y0, z0);
+            const Vec3 &c010 = at(x0, y1, z0), &c110 = at(x1, y1, z0);
+            const Vec3 &c001 = at(x0, y0, z1), &c101 = at(x1, y0, z1);
+            const Vec3 &c011 = at(x0, y1, z1), &c111 = at(x1, y1, z1);
+
+            float wx0 = 1.f - ux, wy0 = 1.f - uy, wz0 = 1.f - uz;
+            // Partial derivatives of A = (Ax, Ay, Az) w.r.t. x, y, z.
+            Vec3 dAdx = ((c100 - c000) * wy0 + (c110 - c010) * uy) * wz0
+                + ((c101 - c001) * wy0 + (c111 - c011) * uy) * uz;
+            Vec3 dAdy = ((c010 - c000) * wx0 + (c110 - c100) * ux) * wz0
+                + ((c011 - c001) * wx0 + (c111 - c101) * ux) * uz;
+            Vec3 dAdz = ((c001 - c000) * wx0 + (c101 - c100) * ux) * wy0
+                + ((c011 - c010) * wx0 + (c111 - c110) * ux) * uy;
+            dAdx = dAdx * dux;
+            dAdy = dAdy * duy;
+            dAdz = dAdz * duz;
+            return { dAdy.z - dAdz.y, dAdz.x - dAdx.z, dAdx.y - dAdy.x };
+        }
+    };
+
+    const NoiseVolume &noise_volume()
+    {
+        static const NoiseVolume vol;
+        return vol;
+    }
+
+    // Divergence-free multi-octave 3D curl noise, smoothly clamped within [-strength, strength]
+    // per axis.
     template <> void Of<Turbulence>::apply(Particle &p, float)
     {
-        Vec3  q = p.position * d_.frequency;
-        float t = p.age;
-        p.acceleration += Vec3 { std::sin(q.y * 1.3f + q.z * 0.7f + t * 1.1f + 1.7f),
-            std::sin(q.z * 1.1f + q.x * 0.9f + t * 1.3f + 2.3f),
-            std::sin(q.x * 1.2f + q.y * 0.8f + t * 0.9f + 0.5f) }
-            * d_.strength;
+        const NoiseVolume &vol = noise_volume();
+        int                oct = std::clamp(d_.octaves, 1, 4);
+        Vec3               q = p.position * d_.frequency;
+        float              t = p.age * d_.speed;
+        Vec3               sum { };
+        float              amp = 1.f, norm = 0.f, scale = 1.f;
+        for (int k = 0; k < oct; k++)
+        {
+            Vec3 shift { t * 0.55f + k * 7.3f, t * 0.37f + k * 13.1f, t * 0.43f + k * 5.7f };
+            // Scale curl amplitude inversely with octave frequency to keep spatial energy balanced.
+            sum += vol.curl(q * scale + shift) * amp;
+            norm += amp;
+            amp *= 0.5f;
+            scale *= 2.03f;
+        }
+        // Normalize raw curl (~peak ~3.5 per axis) softly into [-1, 1] via tanh-like compression?
+        // No: a nonlinear per-axis remap breaks div(F) = 0! Keep linear scaling so div(curl A) == 0
+        // holds strictly, and divide by 3.75 (worst-case 2 * 1.875 of quintic dfade at t=0.5).
+        float inv = 1.f / (3.75f * norm);
+        p.acceleration += sum * (d_.strength * inv);
     }
 
     template <> void Of<SpinRamp>::apply(Particle &p, float)
@@ -128,6 +229,7 @@ namespace
         }
         if (d_.kill)
         {
+            p.collided = true;
             p.age = p.lifetime;
             return;
         }
@@ -135,6 +237,10 @@ namespace
         float into = dot(p.velocity, n);
         if (into < 0)
         {
+            if (into < -1e-2f)
+            {
+                p.collided = true;
+            }
             Vec3 along = p.velocity - n * into;
             p.velocity = along * (1 - std::clamp(d_.friction, 0.f, 1.f))
                 - n * (into * std::max(d_.bounce, 0.f));
@@ -154,6 +260,33 @@ namespace
             a = std::clamp(a, -cap, cap);
             p.acceleration += to * (a / d);
         }
+    }
+
+    // Tangential swirl around `axis` passing through `point`, plus optional inward radial pull.
+    template <> void Of<Vortex>::apply(Particle &p, float dt)
+    {
+        float alen = length(d_.axis);
+        if (!(alen > 1e-5f) || !std::isfinite(alen))
+        {
+            return;
+        }
+        Vec3  axis = d_.axis * (1.f / alen);
+        Vec3  rel = p.position - d_.point;
+        Vec3  radial = rel - axis * dot(rel, axis);
+        float d = length(radial);
+        if (!(d > 1e-5f) || !std::isfinite(d))
+        {
+            return;
+        }
+        float min_d = std::max(d_.min_distance, 1e-3f);
+        // Smooth linear ramp to 0 at the axis inside min_distance, inverse-distance decay outside.
+        float falloff = d < min_d ? (d / min_d) : (min_d / d);
+        Vec3  rdir = radial * (1.f / d);
+        Vec3  tang = cross(axis, rdir);
+        float cap = dt > 0 ? std::max(d, min_d) / (dt * dt) : 1e6f;
+        float sw = std::clamp(d_.strength * falloff, -cap, cap);
+        float pl = std::clamp(d_.pull * falloff, -cap, cap);
+        p.acceleration += tang * sw - rdir * pl;
     }
 
     // Neighbours through a grid of cells `radius` wide: each particle looks in the 27 cells

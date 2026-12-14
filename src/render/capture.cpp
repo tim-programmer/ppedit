@@ -1,5 +1,6 @@
 #include "capture.hpp"
 
+#include "bloom.hpp"
 #include "godot_text.hpp"
 
 #include <gif.h>
@@ -35,6 +36,10 @@ float settle_time(const ParticleSystemDef &def)
         for (const ParticleSystemDef &d : e.on_death)
         {
             after = std::max(after, std::max(d.duration, d.step) + settle_time(d));
+        }
+        for (const ParticleSystemDef &c : e.on_collide)
+        {
+            after = std::max(after, std::max(c.duration, c.step) + settle_time(c));
         }
         t = std::max(t, std::max(e.life.min, e.life.max) + after);
     }
@@ -116,14 +121,41 @@ bool capture(Renderer &renderer, gl::GetProc get_proc, const Library &library,
         return fail(error, "cannot make a framebuffer of that size");
     }
 
+    std::unique_ptr<BloomPass> bloom_pass;
+    if (s.bloom)
+    {
+        bloom_pass = std::make_unique<BloomPass>(get_proc);
+        if (!bloom_pass->error().empty())
+        {
+            std::string err = bloom_pass->error();
+            bloom_pass.reset();
+            release();
+            return fail(error, err);
+        }
+    }
+
     out = { s.width, s.height, static_cast<float>(n / seconds), { } };
     float                dt = static_cast<float>(seconds / n); // (a loop: frame n is frame 0)
     size_t               row = size_t { s.width } * 4;
     std::vector<uint8_t> px(row * s.height);
     for (int k = 0; k < static_cast<int>(n); k++)
     {
-        gl.BindFramebuffer(gl::FRAMEBUFFER, fbo);
-        gl.Viewport(0, 0, w, h);
+        unsigned target_fbo = fbo;
+        if (bloom_pass)
+        {
+            target_fbo = bloom_pass->begin(w, h);
+            if (!target_fbo)
+            {
+                bloom_pass.reset();
+                release();
+                return fail(error, "cannot make an HDR framebuffer of that size");
+            }
+        }
+        else
+        {
+            gl.BindFramebuffer(gl::FRAMEBUFFER, fbo);
+            gl.Viewport(0, 0, w, h);
+        }
         gl.DepthMask(1); // (a clear obeys it)
         if (s.transparent)
         {
@@ -137,6 +169,13 @@ bool capture(Renderer &renderer, gl::GetProc get_proc, const Library &library,
         for (const Effect::Running &r : effect.running())
         {
             renderer.draw(*r.system, camera, texture);
+        }
+        if (bloom_pass)
+        {
+            BloomSettings bs;
+            bs.preserve_alpha = s.transparent;
+            bloom_pass->resolve(fbo, w, h, bs);
+            gl.BindFramebuffer(gl::FRAMEBUFFER, fbo);
         }
         gl.ReadPixels(0, 0, w, h, gl::RGBA, gl::UNSIGNED_BYTE, px.data());
         std::vector<uint8_t> image(px.size());

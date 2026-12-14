@@ -208,7 +208,7 @@ static void expand_bounds(const pp::ParticleSystem &s, pp::Vec3 &lo, pp::Vec3 &h
         {
             add(p.position, p.size * 0.5f);
         }
-        for (auto list : { e.children(), e.death_systems() })
+        for (auto list : { e.children(), e.death_systems(), e.collide_systems() })
         {
             for (const pp::ParticleSystem &c : list)
             {
@@ -411,8 +411,11 @@ void Editor::init(const gp_gpu *gpu)
         return;
     }
     renderer = std::make_unique<pp::Renderer>(get);
+    bloom = std::make_unique<pp::BloomPass>(get);
     stage = std::make_unique<Stage>(get);
-    error = !renderer->error().empty() ? renderer->error() : stage->error();
+    error = !renderer->error().empty() ? renderer->error()
+        : !stage->error().empty()      ? stage->error()
+                                       : bloom->error();
     gl.GenTextures(1, &tex);
     gl.GenRenderbuffers(1, &depth);
     gl.GenFramebuffers(1, &fbo);
@@ -466,6 +469,7 @@ void Editor::destroy()
         }
         textures.clear();
         stage.reset();
+        bloom.reset();
         renderer.reset();
         gl.DeleteFramebuffers(1, &fbo);
         gl.DeleteRenderbuffers(1, &depth);
@@ -502,8 +506,14 @@ uint64_t Editor::draw(const gp_custom_frame *f)
             gl.FramebufferRenderbuffer(
                 pp::gl::FRAMEBUFFER, pp::gl::DEPTH_ATTACHMENT, pp::gl::RENDERBUFFER, depth);
         }
-        gl.BindFramebuffer(pp::gl::FRAMEBUFFER, fbo);
-        gl.Viewport(0, 0, tw, th);
+        bool     blooming = use_bloom && bloom && bloom->error().empty();
+        unsigned scene_fbo = blooming ? bloom->begin(tw, th) : 0;
+        if (!scene_fbo)
+        {
+            blooming = false;
+            gl.BindFramebuffer(pp::gl::FRAMEBUFFER, fbo);
+            gl.Viewport(0, 0, tw, th);
+        }
         gl.DepthMask(1);
         gl.ClearColor(0.055f, 0.060f, 0.088f, 1);
         gl.Clear(pp::gl::COLOR_BUFFER_BIT | pp::gl::DEPTH_BUFFER_BIT);
@@ -528,6 +538,14 @@ uint64_t Editor::draw(const gp_custom_frame *f)
         for (const pp::Effect::Running &r : effect->running())
         {
             renderer->draw(*r.system, cam, [this](const pp::EmitterDef &e) { return texture(e); });
+        }
+        if (blooming)
+        {
+            bloom->resolve(fbo, tw, th);
+            gl.BindFramebuffer(pp::gl::FRAMEBUFFER, fbo);
+            gl.Viewport(0, 0, tw, th);
+            gl.DepthMask(1);
+            gl.Clear(pp::gl::DEPTH_BUFFER_BIT);
         }
         if (stage && show_gizmos && !clean_view && app)
         {
@@ -1305,6 +1323,13 @@ Element Editor::render(Ctx)
                                             self.show_gizmos = !self.show_gizmos;
                                             cx.notify();
                                         }))
+                            .child(chip("Bloom", use_bloom)
+                                    .on_click(
+                                        [](Editor &self, Ctx cx)
+                                        {
+                                            self.use_bloom = !self.use_bloom;
+                                            cx.notify();
+                                        }))
                             .child(chip(bg_names[static_cast<int>(backdrop)], false)
                                     .on_click(
                                         [](Editor &self, Ctx cx)
@@ -1670,6 +1695,41 @@ static void run_probe(Editor &ed)
             && ed.def.emitters[0].name == "Fountain",
         "new_effect resets to starter");
 
+    // 6. Phase 2 features: Bloom toggle, procedural sprites, Hybrid blend, Vortex, multiply/smooth
+    // ramps, on_collide navigation.
+    expect(ed.bloom && ed.bloom->error().empty(), "BloomPass initialized cleanly");
+    ed.use_bloom = false;
+    ed.use_bloom = true;
+    auto &e0 = ed.def.emitters[0];
+    e0.sprite = pp::Sprite::Star;
+    e0.blend = pp::Blend::Hybrid;
+    e0.intensity = 2.5f;
+    e0.rate_per_unit = 0.5f;
+    e0.trail.length = 8;
+    e0.trail.min_distance = 4.f;
+    e0.trail.flat = true;
+    pp::Vortex vx;
+    vx.strength = 180.f;
+    vx.pull = 40.f;
+    e0.affectors.push_back(vx);
+    pp::ColorRamp cr;
+    cr.multiply = true;
+    cr.ramp.smooth = true;
+    cr.ramp.stops = { { 0.f, { 1, 1, 1, 1 } }, { 1.f, { 1, 1, 1, 0 } } };
+    e0.affectors.push_back(cr);
+    pp::ParticleSystemDef splash;
+    splash.duration = 0.5f;
+    splash.emitters = { pp::EmitterDef { } };
+    e0.on_collide = { splash };
+    pn->changed(pcx);
+    pn->path.push_back({ 0, Panel::Down::Sub::Collide });
+    expect(pn->edited() == &ed.def.emitters[0].on_collide[0], "navigate into on_collide");
+    pn->path.pop_back();
+    expect(ed.root() && ed.root()->emitters()[0].def().sprite == pp::Sprite::Star
+            && ed.root()->emitters()[0].def().blend == pp::Blend::Hybrid,
+        "Phase 2 fields applied to live system");
+    pn->new_effect(pcx, true);
+
     std::printf("probe: ok=%d file=%s emitters=%zu mesh_tris=%zu\n", ok ? 1 : 0,
         gp_text_input_text(ed.app, pn->file_input), ed.def.emitters.size(), ed.mesh.size() / 3);
     std::fflush(stdout);
@@ -1835,6 +1895,7 @@ int main()
             gp_bind_key(app, "c", "ppedit::reset_cam", "!TextInput");
             gp_bind_key(app, "f", "ppedit::frame", "!TextInput");
             gp_bind_key(app, "o", "ppedit::orbit", "!TextInput");
+            gp_bind_key(app, "b", "ppedit::bloom", "!TextInput");
             gp_bind_key(app, "h", "ppedit::clean", "!TextInput");
             gp_bind_key(app, "escape", "ppedit::escape", nullptr);
 
@@ -1980,6 +2041,16 @@ int main()
                 {
                     Editor *e = static_cast<Editor *>(data);
                     e->auto_orbit = !e->auto_orbit;
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::bloom",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->use_bloom = !e->use_bloom;
                     gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
                     gp_notify(&ec);
                 },

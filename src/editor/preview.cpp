@@ -45,6 +45,7 @@ bool save_preview(const Preview &p, const std::string &effect_path, std::string 
                 { "seconds", p.capture.seconds },
                 { "perfect_loop", p.capture.perfect_loop },
                 { "transparent", p.capture.transparent },
+                { "bloom", p.capture.bloom },
                 { "background",
                     { p.capture.background.r, p.capture.background.g, p.capture.background.b } },
             } },
@@ -101,6 +102,7 @@ Preview load_preview(const std::string &effect_path)
             c.seconds = e.value("seconds", c.seconds);
             c.perfect_loop = e.value("perfect_loop", c.perfect_loop);
             c.transparent = e.value("transparent", c.transparent);
+            c.bloom = e.value("bloom", c.bloom);
             if (e.contains("background"))
             {
                 const nlohmann::json &b = e["background"];

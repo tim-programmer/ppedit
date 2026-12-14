@@ -115,7 +115,7 @@ size_t ParticleSystem::particle_count() const
     for (const Emitter &e : emitters_)
     {
         n += e.particles().size();
-        for (auto systems : { e.children(), e.death_systems() })
+        for (auto systems : { e.children(), e.death_systems(), e.collide_systems() })
         {
             for (const ParticleSystem &c : systems)
             {
@@ -131,7 +131,7 @@ size_t ParticleSystem::system_count() const
     size_t n = 0;
     for (const Emitter &e : emitters_)
     {
-        for (auto systems : { e.children(), e.death_systems() })
+        for (auto systems : { e.children(), e.death_systems(), e.collide_systems() })
         {
             for (const ParticleSystem &c : systems)
             {

@@ -20,6 +20,7 @@ struct CaptureSettings
     float    start = 0;   // seconds it runs before the first frame (a thumbnail's moment), up to 60
     bool     perfect_loop = false; // a looping effect: one round of it, once it has settled
     bool     transparent = true;
+    bool     bloom = false;                            // opt-in HDR bloom + ACES tone map
     Color    background { 0.067f, 0.067f, 0.106f, 1 }; // when not transparent; a GIF's always
     bool     operator==(const CaptureSettings &) const = default;
 };

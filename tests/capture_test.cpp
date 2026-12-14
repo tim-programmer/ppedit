@@ -171,6 +171,38 @@ int main(int argc, char **argv)
         CHECK(read(out + "/godot/twins.report.txt").find("elsewhere/smoke.png: not found")
             != std::string::npos);
         CHECK(!pp::write_godot_scene(def, { }, out + "/godot/x.tres", error));
+
+        // Phase 2 Godot export: Vortex named safely, multiply ramps emit initial + ramp, new modes
+        // reported without changing existing golden fixtures.
+        pp::ParticleSystemDef p2;
+        p2.duration = 2;
+        pp::EmitterDef e2;
+        e2.blend = pp::Blend::Hybrid;
+        e2.sprite = pp::Sprite::Star;
+        e2.intensity = 2.0f;
+        e2.rate_per_unit = 0.5f;
+        e2.color_min = e2.color_max = { 1, 0.5f, 0.25f, 1 };
+        e2.size = { 4, 8 };
+        pp::ColorRamp mcr;
+        mcr.multiply = true;
+        mcr.ramp.stops = { { 0, { 1, 1, 1, 1 } }, { 1, { 1, 1, 1, 0 } } };
+        pp::SizeRamp msr;
+        msr.multiply = true;
+        msr.ramp.stops = { { 0, 1 }, { 1, 0 } };
+        e2.affectors = { pp::Vortex { }, mcr, msr };
+        e2.on_collide = { pp::ParticleSystemDef { } };
+        p2.emitters = { e2 };
+        pp::GodotScene g2 = pp::godot_scene(p2, "p2", { });
+        CHECK(g2.report.find("vortex") != std::string::npos);
+        CHECK(g2.report.find("hybrid") != std::string::npos);
+        CHECK(g2.report.find("procedural sprite") != std::string::npos);
+        CHECK(g2.report.find("on-collide") != std::string::npos);
+        CHECK(g2.report.find("rate per unit") != std::string::npos);
+        CHECK(g2.scene.find("color = Color(1, 0.5, 0.25, 1)") != std::string::npos
+            && g2.scene.find("color_ramp = SubResource") != std::string::npos);
+        CHECK(g2.scene.find("scale_min = 4.0") != std::string::npos
+            && g2.scene.find("scale_max = 8.0") != std::string::npos
+            && g2.scene.find("scale_curve = SubResource") != std::string::npos);
     }
 
     { // Godot (step 21), needing no GL: a small fixed capture's SpriteFrames, as the golden file
@@ -367,6 +399,72 @@ int main(int argc, char **argv)
             }
         }
         CHECK(total == 100);
+
+        // Phase 2 rendering: HDR bloom halo, procedural sprites, and Hybrid blend.
+        {
+            pp::ParticleSystemDef hdr;
+            hdr.duration = 1;
+            pp::EmitterDef e;
+            e.rate = 0;
+            e.bursts = { { 0, 1 } };
+            e.life = { 1, 1 };
+            e.speed = { 0, 0 };
+            e.offset = { 0, 100, 0 }; // centered in camera()
+            e.size = { 20, 20 };
+            e.color_min = e.color_max = { 1, 0.7f, 0.2f, 1 };
+            e.intensity = 4.0f;
+            e.sprite = pp::Sprite::Glow;
+            hdr.emitters = { e };
+            library.put("hdr_glow", hdr);
+
+            pp::CaptureSettings bs;
+            bs.width = bs.height = 128;
+            bs.fps = 10;
+            bs.start = 0.1f;
+            bs.seconds = 0.1f;
+            bs.transparent = true;
+            bs.bloom = false;
+            pp::Captured no_bloom, with_bloom;
+            CHECK(run("hdr_glow", bs, no_bloom));
+            bs.bloom = true;
+            CHECK(run("hdr_glow", bs, with_bloom));
+            auto lit_pixels = [](const std::vector<uint8_t> &img)
+            {
+                int count = 0;
+                for (size_t i = 0; i < img.size(); i += 4)
+                {
+                    if (img[i + 3] > 2 && (img[i] > 2 || img[i + 1] > 2 || img[i + 2] > 2))
+                    {
+                        count++;
+                    }
+                }
+                return count;
+            };
+            int lit_plain = lit_pixels(no_bloom.images[0]);
+            int lit_bloom = lit_pixels(with_bloom.images[0]);
+            CHECK(lit_plain > 0 && lit_bloom > lit_plain); // bloom spreads halo beyond raw sprite
+            CHECK(with_bloom.images[0][3] < 4);            // far corner stays transparent
+
+            // Distinct procedural sprites (Star vs Ring) and Hybrid blend render cleanly.
+            pp::ParticleSystemDef star = hdr, ring = hdr, hybrid = hdr;
+            star.emitters[0].size = ring.emitters[0].size = hybrid.emitters[0].size = { 80, 80 };
+            star.emitters[0].intensity = ring.emitters[0].intensity = hybrid.emitters[0].intensity
+                = 1.f;
+            star.emitters[0].sprite = pp::Sprite::Star;
+            ring.emitters[0].sprite = pp::Sprite::Ring;
+            hybrid.emitters[0].blend = pp::Blend::Hybrid;
+            hybrid.emitters[0].sprite = pp::Sprite::Smoke;
+            library.put("star", star);
+            library.put("ring", ring);
+            library.put("hybrid", hybrid);
+            bs.bloom = false;
+            pp::Captured f_star, f_ring, f_hybrid;
+            CHECK(
+                run("star", bs, f_star) && run("ring", bs, f_ring) && run("hybrid", bs, f_hybrid));
+            CHECK(lit_pixels(f_star.images[0]) > 20 && lit_pixels(f_ring.images[0]) > 20
+                && lit_pixels(f_hybrid.images[0]) > 20);
+            CHECK(f_star.images[0] != f_ring.images[0]);
+        }
     }
     SDL_GL_DestroyContext(context);
     SDL_DestroyWindow(window);

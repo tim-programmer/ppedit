@@ -29,7 +29,8 @@ static Panel   *built_panel = nullptr;
 
 static const char *const shapes[] = { "point", "circle", "sphere", "line", "box", "mesh" };
 static const char *const spaces[] = { "world", "local" };
-static const char *const blends[] = { "additive", "alpha" };
+static const char *const blends[] = { "additive", "alpha", "hybrid" };
+static const char *const sprites[] = { "dot", "glow", "star", "ring", "spark", "bubble", "smoke" };
 static const char *const facings[] = { "camera", "flat", "velocity" };
 static const char *const frame_modes[] = { "random", "over life" };
 
@@ -224,7 +225,9 @@ pp::ParticleSystemDef *Panel::edited()
             break;
         }
         pp::EmitterDef &e = d->emitters[path[n].emitter];
-        auto           &down = path[n].death ? e.on_death : e.child_system;
+        auto           &down = path[n].sub == Down::Sub::Death ? e.on_death
+            : path[n].sub == Down::Sub::Collide                ? e.on_collide
+                                                               : e.child_system;
         if (down.empty())
         {
             path.resize(n);
@@ -979,22 +982,44 @@ static void curve_editor(Rows &rows, pp::Ramp<float> *r, float span)
 
     if (!st.empty())
     {
-        size_t    n = st.size() + 2;
-        gp_point *pts = static_cast<gp_point *>(gp_frame_alloc(n * sizeof(gp_point)));
-        pts[0] = { 0, y_of(st.front().value) };
-        for (size_t i = 0; i < st.size(); i++)
+        if (r->smooth && st.size() >= 2)
         {
-            pts[i + 1] = { x_of(st[i].at), y_of(st[i].value) };
+            constexpr size_t SAMPLES = 64;
+            gp_point        *pts
+                = static_cast<gp_point *>(gp_frame_alloc((SAMPLES + 1) * sizeof(gp_point)));
+            for (size_t i = 0; i <= SAMPLES; i++)
+            {
+                float t = span * static_cast<float>(i) / static_cast<float>(SAMPLES);
+                pts[i] = { x_of(t), y_of(r->at(t)) };
+            }
+            graph.child(polyline(pts, SAMPLES + 1)
+                    .absolute()
+                    .left(0)
+                    .top(0)
+                    .w(GRAPH_W)
+                    .h(GRAPH_H)
+                    .stroke_color(ACCENT)
+                    .stroke_width(2));
         }
-        pts[n - 1] = { GRAPH_W, y_of(st.back().value) };
-        graph.child(polyline(pts, n)
-                .absolute()
-                .left(0)
-                .top(0)
-                .w(GRAPH_W)
-                .h(GRAPH_H)
-                .stroke_color(ACCENT)
-                .stroke_width(2));
+        else
+        {
+            size_t    n = st.size() + 2;
+            gp_point *pts = static_cast<gp_point *>(gp_frame_alloc(n * sizeof(gp_point)));
+            pts[0] = { 0, y_of(st.front().value) };
+            for (size_t i = 0; i < st.size(); i++)
+            {
+                pts[i + 1] = { x_of(st[i].at), y_of(st[i].value) };
+            }
+            pts[n - 1] = { GRAPH_W, y_of(st.back().value) };
+            graph.child(polyline(pts, n)
+                    .absolute()
+                    .left(0)
+                    .top(0)
+                    .w(GRAPH_W)
+                    .h(GRAPH_H)
+                    .stroke_color(ACCENT)
+                    .stroke_width(2));
+        }
     }
     for (size_t i = 0; i < st.size(); i++)
     {
@@ -1232,15 +1257,27 @@ template <class T> static void ramp(Rows &rows, const char *label, pp::Ramp<T> *
                 }));
         rows.push_back(std::move(row));
     }
-    rows.push_back(small_button(gp_fmt("+ %s stop", label))
-            .on_click(
-                [r, span](Panel &self, Ctx cx)
-                {
-                    auto s = r->stops.empty() ? typename pp::Ramp<T>::Stop { } : r->stops.back();
-                    s.at = r->stops.empty() ? 0 : span;
-                    r->stops.push_back(s);
-                    self.changed(cx);
-                }));
+    rows.push_back(div()
+            .flex_row()
+            .items_center()
+            .gap(6)
+            .child(small_button(gp_fmt("+ %s stop", label))
+                    .on_click(
+                        [r, span](Panel &self, Ctx cx)
+                        {
+                            auto s = r->stops.empty() ? typename pp::Ramp<T>::Stop { }
+                                                      : r->stops.back();
+                            s.at = r->stops.empty() ? 0 : span;
+                            r->stops.push_back(s);
+                            self.changed(cx);
+                        }))
+            .child(tab(r->smooth ? "Smooth" : "Linear", r->smooth)
+                    .on_click(
+                        [r](Panel &self, Ctx cx)
+                        {
+                            r->smooth = !r->smooth;
+                            self.changed(cx);
+                        })));
 }
 
 static Element step_slider(pp::ParticleSystemDef *d)
@@ -1306,6 +1343,7 @@ static void spawn_rows(Rows &rows, pp::EmitterDef *e, size_t index, float durati
                 .text_size(11)
                 .text_color(SUBTEXT));
     }
+    rows.push_back(number("rate / unit", &e->rate_per_unit, 0.1f, 0, 1000));
     rows.push_back(number("start delay (s)", &e->start_delay, 0.05f, 0, 1e4f));
     range(rows, "life (s)", &e->life, 0.05f, 0.01f, 1e3f);
     rows.push_back(number("max particles", &e->max_particles, 100, 0, 1e6f));
@@ -1397,7 +1435,7 @@ static void spawn_rows(Rows &rows, pp::EmitterDef *e, size_t index, float durati
                                  .on_click(
                                      [index](Panel &self, Ctx cx)
                                      {
-                                         self.path.push_back({ index, false });
+                                         self.path.push_back({ index, Panel::Down::Sub::Child });
                                          self.select_emitter(cx, 0);
                                      })
                            : nullptr));
@@ -1435,13 +1473,56 @@ static void spawn_rows(Rows &rows, pp::EmitterDef *e, size_t index, float durati
                                 .on_click(
                                     [index](Panel &self, Ctx cx)
                                     {
-                                        self.path.push_back({ index, true });
+                                        self.path.push_back({ index, Panel::Down::Sub::Death });
                                         self.select_emitter(cx, 0);
                                     })
                           : nullptr));
     if (deaths)
     {
         rows.push_back(number("death inherit", &e->on_death_inherit, 0.05f, 0, 2));
+    }
+    bool collides = !e->on_collide.empty();
+    rows.push_back(div()
+            .flex_row()
+            .items_center()
+            .gap(5)
+            .child(label_cell("on collide"))
+            .child(small_button(collides ? "a system" : "nothing")
+                    .on_click(
+                        [e, built = built_generation](Panel &self, Ctx cx)
+                        {
+                            if (built != self.generation)
+                            {
+                                return;
+                            }
+                            if (e->on_collide.empty())
+                            {
+                                pp::ParticleSystemDef hit;
+                                hit.duration = 0.6f;
+                                hit.emitters = { pp::EmitterDef { } };
+                                hit.emitters[0].rate = 0;
+                                hit.emitters[0].bursts = { { 0, 8 } };
+                                hit.emitters[0].spread = 70;
+                                hit.emitters[0].speed = { 40, 120 };
+                                e->on_collide = { hit };
+                            }
+                            else
+                            {
+                                e->on_collide.clear();
+                            }
+                            self.changed(cx);
+                        }))
+            .child(collides ? small_button("edit on-collide >")
+                                  .on_click(
+                                      [index](Panel &self, Ctx cx)
+                                      {
+                                          self.path.push_back({ index, Panel::Down::Sub::Collide });
+                                          self.select_emitter(cx, 0);
+                                      })
+                            : nullptr));
+    if (collides)
+    {
+        rows.push_back(number("collide inherit", &e->on_collide_inherit, 0.05f, 0, 2));
     }
 }
 
@@ -1464,7 +1545,16 @@ static void style_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity te
     rows.push_back(heading("Sprite"));
     range(rows, "size", &e->size, 0.5f, 0, 1e4f);
     rows.push_back(choice("blend", &e->blend, blends));
+    rows.push_back(number("HDR intensity", &e->intensity, 0.1f, 0, 10));
     rows.push_back(choice("facing", &e->facing, facings));
+    if (e->facing == pp::Facing::Velocity)
+    {
+        rows.push_back(number("velocity stretch", &e->stretch, 0.01f, 0, 5));
+    }
+    if (e->texture.path.empty())
+    {
+        rows.push_back(choice("procedural shape", &e->sprite, sprites));
+    }
 
     rows.push_back(heading("Texture"));
     rows.push_back(div()
@@ -1473,7 +1563,7 @@ static void style_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity te
             .gap(5)
             .child(label_cell("file"))
             .child(text(e->texture.path.empty()
-                    ? "Soft dot"
+                    ? gp_fmt("Procedural (%s)", sprites[static_cast<int>(e->sprite)])
                     : std::filesystem::path(e->texture.path).filename().string().c_str())
                     .text_size(12)
                     .font_mono()));
@@ -1538,6 +1628,8 @@ static void trail_rows(Rows &rows, pp::EmitterDef *e)
     rows.push_back(number("trail points", &e->trail.length, 1, 0, 256));
     if (e->trail.length)
     {
+        rows.push_back(number("min distance", &e->trail.min_distance, 1, 0, 500));
+        rows.push_back(toggle("flat ribbon (XZ)", &e->trail.flat));
         rows.push_back(heading("Width over trail"));
         ramp(rows, "width", &e->trail.width, 1);
         rows.push_back(heading("Color over trail"));
@@ -1549,7 +1641,7 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e, size_t &selected)
 {
     static const char *const names[] = { "Gravity", "Drag", "Color ramp", "Size ramp", "Wind",
         "Turbulence", "Attractor", "Flocking", "Spin ramp", "Size by speed", "Color by speed",
-        "Limit speed", "Collide" };
+        "Limit speed", "Collide", "Vortex" };
     static_assert(std::size(names) == std::variant_size_v<pp::AffectorDef>);
 
     if (!e->affectors.empty())
@@ -1651,10 +1743,12 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e, size_t &selected)
         }
         else if (auto c = std::get_if<pp::ColorRamp>(&a))
         {
+            rows.push_back(toggle("multiply initial", &c->multiply));
             ramp(rows, "color", &c->ramp, 1);
         }
         else if (auto s = std::get_if<pp::SizeRamp>(&a))
         {
+            rows.push_back(toggle("multiply initial", &s->multiply));
             ramp(rows, "size", &s->ramp, 1);
         }
         else if (auto w = std::get_if<pp::Wind>(&a))
@@ -1666,6 +1760,8 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e, size_t &selected)
         {
             rows.push_back(number("strength", &t->strength, 5, 0, 1e4f));
             rows.push_back(number("frequency", &t->frequency, 0.005f, 0, 10));
+            rows.push_back(number("octaves", &t->octaves, 1, 1, 4));
+            rows.push_back(number("scroll speed", &t->speed, 0.1f, 0, 20));
         }
         else if (auto at = std::get_if<pp::Attractor>(&a))
         {
@@ -1705,6 +1801,14 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e, size_t &selected)
             rows.push_back(number("friction", &c->friction, 0.05f, 0, 1));
             rows.push_back(toggle("kill on hit", &c->kill));
         }
+        else if (auto vx = std::get_if<pp::Vortex>(&a))
+        {
+            vec3(rows, "point", &vx->point, 5, -1e4f, 1e4f);
+            vec3(rows, "axis", &vx->axis, 0.1f, -1, 1);
+            rows.push_back(number("swirl strength", &vx->strength, 20, -1e5f, 1e5f));
+            rows.push_back(number("inward pull", &vx->pull, 20, -1e5f, 1e5f));
+            rows.push_back(number("min distance", &vx->min_distance, 1, 0.1f, 1e4f));
+        }
     }
 
     rows.push_back(heading("Add affector"));
@@ -1714,9 +1818,12 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e, size_t &selected)
             [e, kind](Panel &self, Ctx cx)
             {
                 static const pp::AffectorDef defaults[] = { pp::Gravity { }, pp::Drag { },
-                    pp::ColorRamp { }, pp::SizeRamp { }, pp::Wind { }, pp::Turbulence { },
-                    pp::Attractor { }, pp::Flocking { }, pp::SpinRamp { }, pp::SizeBySpeed { },
-                    pp::ColorBySpeed { }, pp::LimitSpeed { }, pp::Collide { } };
+                    pp::ColorRamp { { { { 0, { 1, 1, 1, 1 } }, { 1, { 1, 1, 1, 0 } } } }, true },
+                    pp::SizeRamp { { { { 0, 1 }, { 1, 0 } } }, true }, pp::Wind { },
+                    pp::Turbulence { }, pp::Attractor { }, pp::Flocking { }, pp::SpinRamp { },
+                    pp::SizeBySpeed { }, pp::ColorBySpeed { }, pp::LimitSpeed { }, pp::Collide { },
+                    pp::Vortex { } };
+                static_assert(std::size(defaults) == std::variant_size_v<pp::AffectorDef>);
                 e->affectors.push_back(defaults[kind]);
                 self.affector = e->affectors.size() - 1;
                 self.changed(cx);
@@ -1732,6 +1839,7 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e, size_t &selected)
             .child(add("+ Wind", 4))
             .child(add("+ Turbulence", 5))
             .child(add("+ Attractor", 6))
+            .child(add("+ Vortex", 13))
             .child(add("+ Flocking", 7))
             .child(add("+ Limit speed", 11))
             .child(add("+ Collide", 12)));
@@ -2081,6 +2189,7 @@ void Panel::export_rows(Rows &rows)
         rows.push_back(number("seconds", &cs.seconds, 0.25f, 0.05f, 100));
     }
     rows.push_back(toggle("transparent", &cs.transparent));
+    rows.push_back(toggle("HDR bloom", &cs.bloom));
     color(rows, "background", &cs.background);
     auto export_button = [](const char *label, Editor::ExportKind kind)
     {
@@ -2478,8 +2587,10 @@ Element Panel::render(Ctx)
         std::string crumb = "Root";
         for (const Down &step : path)
         {
-            crumb += " > E" + std::to_string(step.emitter + 1)
-                + (step.death ? " (on-death)" : " (child)");
+            const char *tag = step.sub == Down::Sub::Death ? " (on-death)"
+                : step.sub == Down::Sub::Collide           ? " (on-collide)"
+                                                           : " (child)";
+            crumb += " > E" + std::to_string(step.emitter + 1) + tag;
         }
         header.push_back(div()
                 .flex_row()

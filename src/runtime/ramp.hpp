@@ -22,7 +22,8 @@ template <class T> struct Ramp
         float at = 0;
         T     value { };
     };
-    std::vector<Stop> stops; // sorted by `at`
+    std::vector<Stop> stops;          // sorted by `at`
+    bool              smooth = false; // true: cubic smoothstep easing between stops
 
     bool empty() const { return stops.empty(); }
 
@@ -38,7 +39,12 @@ template <class T> struct Ramp
             const Stop &a = stops[i - 1], &b = stops[i];
             if (t < b.at)
             {
-                return lerp(a.value, b.value, (t - a.at) / (b.at - a.at));
+                float u = (t - a.at) / (b.at - a.at);
+                if (smooth)
+                {
+                    u = u * u * (3 - 2 * u);
+                }
+                return lerp(a.value, b.value, u);
             }
         }
         return stops.back().value;

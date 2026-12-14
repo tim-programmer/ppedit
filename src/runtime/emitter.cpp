@@ -158,6 +158,7 @@ Emitter::Emitter(const EmitterDef &def, uint32_t seed)
     , particles_(def.max_particles, 64)
     , children_(def.max_particles, 8)
     , deaths_(def.max_particles, 8)
+    , collides_(def.max_particles, 8)
 {
     apply(def);
 }
@@ -168,6 +169,7 @@ Emitter::~Emitter() = default;
 
 std::span<const ParticleSystem> Emitter::children() const { return children_.items(); }
 std::span<const ParticleSystem> Emitter::death_systems() const { return deaths_.items(); }
+std::span<const ParticleSystem> Emitter::collide_systems() const { return collides_.items(); }
 
 void Emitter::apply(const EmitterDef &def)
 {
@@ -175,6 +177,7 @@ void Emitter::apply(const EmitterDef &def)
     particles_.set_max(def_.max_particles);
     children_.set_max(def_.max_particles);
     deaths_.set_max(def_.max_particles);
+    collides_.set_max(def_.max_particles);
     def_.trail.length = std::min<size_t>(def_.trail.length, 256);
     trails_.resize(def_.trail.length ? particles_.size() : 0); // (the pool may have shrunk)
     for (std::vector<Vec3> &t : trails_)
@@ -214,9 +217,11 @@ void Emitter::reset(bool reseed)
     particles_.clear();
     children_.clear();
     deaths_.clear();
+    collides_.clear();
     trails_.clear();
     time_ = 0;
     debt_ = 0;
+    dist_debt_ = 0;
     emitting_ = true;
     has_prev_ = false;
 }
@@ -231,6 +236,7 @@ void Emitter::jumped(const Particle &parent)
         carry(particles_, turn, parent);
         carry(children_, turn, parent);
         carry(deaths_, turn, parent);
+        carry(collides_, turn, parent);
         carry_trails(turn, parent);
     }
     prev_position_ = parent.position;
@@ -281,7 +287,9 @@ void Emitter::spawn(const Particle &parent, Vec3 origin, float age, size_t *syst
     p.position = origin + rotate(turn, spot.at + def_.offset) + p.velocity * age;
     p.orientation = turn;
     p.color = lerp(def_.color_min, def_.color_max, rng_.next());
+    p.base_color = p.color;
     p.size = rng_.in(def_.size);
+    p.base_size = p.size;
     p.rotation = rng_.in(def_.rotation) * PI / 180.f;
     p.spin = rng_.in(def_.spin) * PI / 180.f;
     p.rotation += p.spin * age; // (as its position: where it is, spawned `age` ago)
@@ -337,25 +345,52 @@ void Emitter::carry_trails(Quat turn, const Particle &parent)
     }
 }
 
-void Emitter::died(const Particle &p, size_t *systems_left)
+void Emitter::spawn_sub(const std::vector<ParticleSystemDef> &sub, float inherit,
+    ParticleCollection<ParticleSystem> &dest, const Particle &p, size_t *systems_left)
 {
-    if (def_.on_death.empty() || deaths_.full() || (systems_left && *systems_left == 0))
+    if (sub.empty() || dest.full() || (systems_left && *systems_left == 0))
     {
         return;
     }
     Particle at;
     at.position = p.position;
-    at.velocity = p.velocity * def_.on_death_inherit;
+    at.velocity = p.velocity * inherit;
     at.orientation = p.orientation;
     at.lifetime = std::numeric_limits<float>::max(); // (it ends when its duration does)
     uint32_t          seed = static_cast<uint32_t>(rng_.next() * 16777216.f) + 1;
-    ParticleSystemDef d = def_.on_death[0];
+    ParticleSystemDef d = sub[0];
     d.flat = d.flat || flat_; // (a flat system's are flat too)
     d.loop = false;           // (it must end: nothing else takes it away)
-    deaths_.spawn(d, at, seed);
+    dest.spawn(d, at, seed);
     if (systems_left)
     {
         --*systems_left;
+    }
+}
+
+void Emitter::update_sub(ParticleCollection<ParticleSystem> &dest, float dt, size_t *systems_left)
+{
+    for (size_t i = 0; i < dest.size();)
+    {
+        ParticleSystem &s = dest.items()[i];
+        s.position += s.velocity * dt;
+        if (flat_)
+        {
+            hold_flat(s);
+        }
+        s.update_as_child(systems_left, dt);
+        if (s.state() == ParticleSystem::State::Ended)
+        {
+            if (systems_left)
+            {
+                ++*systems_left;
+            }
+            dest.kill(i);
+        }
+        else
+        {
+            i++;
+        }
     }
 }
 
@@ -385,6 +420,7 @@ void Emitter::live(
         T        &item = c.items()[i];
         Particle &p = item;
         p.acceleration = { };
+        p.collided = false;
         for (auto &a : affectors_)
         {
             a->apply(p, dt);
@@ -393,6 +429,10 @@ void Emitter::live(
         for (auto &a : affectors_)
         {
             a->after(p, dt);
+        }
+        if (p.collided)
+        {
+            spawn_sub(def_.on_collide, def_.on_collide_inherit, collides_, p, systems_left);
         }
         if (flat_)
         {
@@ -411,19 +451,27 @@ void Emitter::live(
         {
             if (def_.texture.frames == Frames::OverLife && frames_ > 1)
             {
-                float t = p.age / p.lifetime;
-                p.frame
-                    = static_cast<uint16_t>(std::min(frames_ - 1, static_cast<int>(t * frames_)));
+                float t = std::clamp(p.age / std::max(p.lifetime, 1e-6f), 0.f, 1.f);
+                float f = t * static_cast<float>(frames_);
+                int   idx = std::min(frames_ - 1, static_cast<int>(f));
+                p.frame = static_cast<uint16_t>(idx);
+                p.frame_t
+                    = idx + 1 < frames_ ? std::clamp(f - static_cast<float>(idx), 0.f, 1.f) : 0.f;
             }
             if (!trails_.empty())
             { // (where it is now, the newest point; the oldest goes past its length)
                 std::vector<Vec3> &t = trails_[i];
-                if (t.size() >= def_.trail.length)
+                bool               add = t.empty() || def_.trail.min_distance <= 0
+                    || length(p.position - t.back()) >= def_.trail.min_distance;
+                if (add)
                 {
-                    t.erase(t.begin(),
-                        t.begin() + static_cast<ptrdiff_t>(t.size() + 1 - def_.trail.length));
+                    if (t.size() >= def_.trail.length)
+                    {
+                        t.erase(t.begin(),
+                            t.begin() + static_cast<ptrdiff_t>(t.size() + 1 - def_.trail.length));
+                    }
+                    t.push_back(p.position);
                 }
-                t.push_back(p.position);
             }
         }
         if (dead)
@@ -435,7 +483,7 @@ void Emitter::live(
                     *systems_left += 1 + item.system_count();
                 }
             }
-            died(p, systems_left);
+            spawn_sub(def_.on_death, def_.on_death_inherit, deaths_, p, systems_left);
             c.kill(i);
             if constexpr (std::is_same_v<T, Particle>)
             {
@@ -477,31 +525,12 @@ void Emitter::update(const Particle &parent, float dt, size_t *systems_left)
         carry(particles_, turn, parent);
         carry(children_, turn, parent);
         carry(deaths_, turn, parent);
+        carry(collides_, turn, parent);
         carry_trails(turn, parent);
     }
     // (the ones started below begin next update, as a child does)
-    for (size_t i = 0; i < deaths_.size();)
-    { // each drifts on its velocity, no affectors, until its own end
-        ParticleSystem &s = deaths_.items()[i];
-        s.position += s.velocity * dt;
-        if (flat_)
-        {
-            hold_flat(s);
-        }
-        s.update_as_child(systems_left, dt);
-        if (s.state() == ParticleSystem::State::Ended)
-        {
-            if (systems_left)
-            {
-                ++*systems_left; // (its place is free again)
-            }
-            deaths_.kill(i);
-        }
-        else
-        {
-            i++;
-        }
-    }
+    update_sub(deaths_, dt, systems_left);
+    update_sub(collides_, dt, systems_left);
     live(particles_, particles_.items(), dt, systems_left);
     if (children_.size())
     {
@@ -523,15 +552,32 @@ void Emitter::update(const Particle &parent, float dt, size_t *systems_left)
                 : lerp(prev_position_, parent.position, (t - t0) / dt);
         };
         float rate = def_.rate_ramp.empty() ? def_.rate : def_.rate_ramp.at((t0 + t1) / 2);
-        // (held to a pool's worth: a huge rate would overflow the count, and spawns no more)
-        debt_ = std::min(
-            debt_ + std::max(0.f, rate) * (t1 - start), static_cast<float>(def_.max_particles) + 1);
+        // (held to a pool's worth: a huge rate or max_particles would overflow int)
+        float max_spawn = static_cast<float>(std::min<size_t>(def_.max_particles, 1000000)) + 1.f;
+        float add_rate = std::isfinite(rate) ? std::max(0.f, rate) * (t1 - start) : 0.f;
+        debt_ = std::min(debt_ + add_rate, max_spawn);
         int n = static_cast<int>(debt_);
         debt_ -= static_cast<float>(n);
         for (int k = 0; k < n; k++)
         {
             float t = start + (t1 - start) * (static_cast<float>(k) + 0.5f) / static_cast<float>(n);
             spawn(parent, origin_at(t), t1 - t, systems_left);
+        }
+        if (def_.rate_per_unit > 0 && std::isfinite(def_.rate_per_unit))
+        {
+            float moved = length(parent.position - prev_position_);
+            if (std::isfinite(moved) && moved > 0)
+            {
+                dist_debt_ = std::min(dist_debt_ + moved * def_.rate_per_unit, max_spawn);
+                int dn = static_cast<int>(dist_debt_);
+                dist_debt_ -= static_cast<float>(dn);
+                for (int k = 0; k < dn; k++)
+                {
+                    float t = start
+                        + (t1 - start) * (static_cast<float>(k) + 0.5f) / static_cast<float>(dn);
+                    spawn(parent, origin_at(t), t1 - t, systems_left);
+                }
+            }
         }
         for (const Burst &b : def_.bursts)
         {

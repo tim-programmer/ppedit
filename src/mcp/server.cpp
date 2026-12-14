@@ -56,7 +56,7 @@ namespace
             {
                 f(p);
             }
-            for (auto systems : { e.children(), e.death_systems() })
+            for (auto systems : { e.children(), e.death_systems(), e.collide_systems() })
             {
                 for (const pp::ParticleSystem &c : systems)
                 {

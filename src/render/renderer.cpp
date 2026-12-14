@@ -24,12 +24,18 @@ layout(location = 5) in float a_size;
 layout(location = 6) in uint a_frame;
 layout(location = 7) in float a_turn; // the sprite's rotation
 layout(location = 8) in float a_spin;
+layout(location = 9) in float a_frame_t;
 uniform mat4 u_view, u_proj;
 uniform float u_t;
 uniform int u_facing; // 0 camera, 1 flat, 2 velocity
 uniform vec2 u_grid;  // atlas columns, rows
 uniform vec3 u_eye;
+uniform float u_stretch;
 out vec2 v_uv;
+out vec2 v_uv_next;
+out float v_frame_t;
+out vec2 v_local;
+out float v_seed;
 out vec4 v_color;
 vec3 qrot(vec4 q, vec3 v) { vec3 t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
 void main() {
@@ -53,30 +59,115 @@ void main() {
     vec3 d = len > 1e-5 ? v / len : vec3(0.0, 1.0, 0.0);
     vec3 side = cross(d, p - u_eye);
     side = length(side) > 1e-5 ? normalize(side) : vec3(1.0, 0.0, 0.0);
-    off = side * k.x * a_size + d * k.y * (a_size + len * 0.05);
+    off = side * k.x * a_size + d * k.y * (a_size + len * u_stretch);
   }
   gl_Position = u_proj * u_view * vec4(p + off, 1.0);
+  float total = max(1.0, u_grid.x * u_grid.y);
   float f = float(a_frame);
+  float fn = min(f + 1.0, total - 1.0);
   vec2 cell = vec2(mod(f, u_grid.x), floor(f / u_grid.x));
-  v_uv = (cell + vec2(c.x, 1.0 - c.y)) / u_grid;
+  vec2 cell_n = vec2(mod(fn, u_grid.x), floor(fn / u_grid.x));
+  vec2 uv_in = vec2(c.x, 1.0 - c.y);
+  v_uv = (cell + uv_in) / u_grid;
+  v_uv_next = (cell_n + uv_in) / u_grid;
+  v_frame_t = a_frame_t;
+  v_local = c * 2.0 - 1.0;
+  v_seed = a_turn;
   v_color = a_color;
 }
 )";
 
-    // Premultiplied out: additive blends with (ONE, ONE), alpha with (ONE, ONE_MINUS_SRC_ALPHA).
+    // Premultiplied out: additive blends with (ONE, ONE), alpha and hybrid with
+    // (ONE, ONE_MINUS_SRC_ALPHA). Supports flipbook cross-fade, procedural sprites, HDR intensity,
+    // and hybrid fire-to-smoke blending.
     const char *fs_src = R"(#version 330 core
 in vec2 v_uv;
+in vec2 v_uv_next;
+in float v_frame_t;
+in vec2 v_local;
+in float v_seed;
 in vec4 v_color;
 uniform sampler2D u_tex;
+uniform int u_sprite;
+uniform float u_intensity;
+uniform int u_blend;
 out vec4 o;
+float h21(vec2 q) {
+  q = fract(q * vec2(123.34, 456.21));
+  q += dot(q, q + 45.32);
+  return fract(q.x * q.y);
+}
+float vnoise(vec2 q) {
+  vec2 i = floor(q), f = fract(q);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x),
+             mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 q) {
+  return vnoise(q) * 0.55 + vnoise(q * 2.03 + 17.1) * 0.30 + vnoise(q * 4.07 + 31.7) * 0.15;
+}
+vec4 procedural_sprite(int kind, vec2 p, float seed) {
+  float r = length(p);
+  if (kind == 1) { // Glow: multi-exponential core + soft halo
+    float mask = 1.0 - smoothstep(0.72, 1.0, r);
+    float core = exp(-r * r * 14.0) * 0.9 + exp(-r * r * 3.8) * 0.55;
+    return vec4(vec3(1.0 + exp(-r * r * 24.0) * 0.6), clamp(core * mask, 0.0, 1.0));
+  }
+  if (kind == 2) { // Star: 4-point diffraction spikes + bright center
+    float mask = 1.0 - smoothstep(0.78, 1.0, r);
+    float ax = abs(p.x), ay = abs(p.y);
+    float spike = exp(-ay * 18.0) * exp(-ax * 3.0) + exp(-ax * 18.0) * exp(-ay * 3.0);
+    float core = exp(-r * r * 16.0);
+    return vec4(vec3(1.0 + core * 0.5), clamp((core + spike * 0.85) * mask, 0.0, 1.0));
+  }
+  if (kind == 3) { // Ring: soft glowing shockwave halo
+    float d = abs(r - 0.74);
+    float band = exp(-d * d * 95.0) + 0.35 * exp(-d * d * 18.0);
+    float mask = 1.0 - smoothstep(0.88, 1.0, r);
+    return vec4(vec3(1.0 + exp(-d * d * 220.0) * 0.4), clamp(band * mask, 0.0, 1.0));
+  }
+  if (kind == 4) { // Spark: tapered diamond streak aligned with Y
+    float d = length(vec2(p.x * 2.6, p.y));
+    float mask = 1.0 - smoothstep(0.55, 1.0, d);
+    float core = exp(-p.x * p.x * 24.0) * exp(-p.y * p.y * 2.6);
+    return vec4(vec3(1.0 + core * 0.5), clamp(core * mask * 1.15, 0.0, 1.0));
+  }
+  if (kind == 5) { // Bubble: Fresnel rim + specular glint
+    float mask = 1.0 - smoothstep(0.88, 1.0, r);
+    float rim = pow(clamp(r, 0.0, 1.0), 3.2) * 0.85 + 0.14;
+    vec2 sp = p - vec2(-0.32, 0.34);
+    float spec = exp(-dot(sp, sp) * 28.0);
+    return vec4(vec3(1.0 + spec * 0.8), clamp((rim + spec * 0.9) * mask, 0.0, 1.0));
+  }
+  // Smoke (6): soft procedural FBM puff
+  vec2 np = p * 2.1 + vec2(sin(seed * 13.7), cos(seed * 7.3)) * 5.0;
+  float n = fbm(np);
+  float radial = 1.0 - smoothstep(0.12, 1.0, r + (n - 0.5) * 0.38);
+  float shade = 0.78 + 0.25 * n + 0.12 * p.y;
+  return vec4(vec3(shade), radial);
+}
 void main() {
-  vec4 t = texture(u_tex, v_uv);
+  vec4 t;
+  if (u_sprite > 0) {
+    t = procedural_sprite(u_sprite, v_local, v_seed);
+  } else {
+    t = texture(u_tex, v_uv);
+    if (v_frame_t > 0.001) {
+      t = mix(t, texture(u_tex, v_uv_next), v_frame_t);
+    }
+  }
   float a = v_color.a * t.a;
-  o = vec4(v_color.rgb * t.rgb * a, a);
+  vec3 rgb = v_color.rgb * t.rgb * u_intensity;
+  if (u_blend == 2) {
+    float heat = clamp(max(v_color.r, max(v_color.g, v_color.b)) * u_intensity - 0.45, 0.0, 1.0);
+    o = vec4(rgb * a, a * (1.0 - 0.88 * heat));
+  } else {
+    o = vec4(rgb * a, a);
+  }
 }
 )";
 
-    // Ribbons: triangles built on the CPU, already facing the camera.
+    // Ribbons: triangles built on the CPU, already facing the camera or flat in XZ.
     const char *ribbon_vs_src = R"(#version 330 core
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec4 a_color;
@@ -94,10 +185,18 @@ void main() {
     const char *ribbon_fs_src = R"(#version 330 core
 in vec4 v_color;
 in float v_across;
+uniform float u_intensity;
+uniform int u_blend;
 out vec4 o;
 void main() {
   float a = v_color.a * max(0.0, 1.0 - v_across * v_across); // (soft edges, as the dot's)
-  o = vec4(v_color.rgb * a, a);
+  vec3 rgb = v_color.rgb * u_intensity;
+  if (u_blend == 2) {
+    float heat = clamp(max(v_color.r, max(v_color.g, v_color.b)) * u_intensity - 0.45, 0.0, 1.0);
+    o = vec4(rgb * a, a * (1.0 - 0.88 * heat));
+  } else {
+    o = vec4(rgb * a, a);
+  }
 }
 )";
 
@@ -172,6 +271,10 @@ Renderer::Renderer(gl::GetProc get_proc)
     u_grid_ = gl_.GetUniformLocation(program_, "u_grid");
     u_eye_ = gl_.GetUniformLocation(program_, "u_eye");
     u_tex_ = gl_.GetUniformLocation(program_, "u_tex");
+    u_sprite_ = gl_.GetUniformLocation(program_, "u_sprite");
+    u_intensity_ = gl_.GetUniformLocation(program_, "u_intensity");
+    u_stretch_ = gl_.GetUniformLocation(program_, "u_stretch");
+    u_blend_ = gl_.GetUniformLocation(program_, "u_blend");
 
     // The instance layout is Particle's own.
     gl_.GenVertexArrays(1, &vao_);
@@ -194,6 +297,7 @@ Renderer::Renderer(gl::GetProc get_proc)
     attr(5, 1, offsetof(Particle, size));
     attr(7, 1, offsetof(Particle, rotation));
     attr(8, 1, offsetof(Particle, spin));
+    attr(9, 1, offsetof(Particle, frame_t));
     gl_.EnableVertexAttribArray(6);
     gl_.VertexAttribIPointer(6, 1, gl::UNSIGNED_SHORT, stride,
         reinterpret_cast<const void *>(offsetof(Particle, frame)));
@@ -202,6 +306,8 @@ Renderer::Renderer(gl::GetProc get_proc)
     // The ribbons' vertices
     ru_view_ = gl_.GetUniformLocation(ribbon_program_, "u_view");
     ru_proj_ = gl_.GetUniformLocation(ribbon_program_, "u_proj");
+    ru_intensity_ = gl_.GetUniformLocation(ribbon_program_, "u_intensity");
+    ru_blend_ = gl_.GetUniformLocation(ribbon_program_, "u_blend");
     gl_.GenVertexArrays(1, &ribbon_vao_);
     gl_.BindVertexArray(ribbon_vao_);
     gl_.GenBuffers(1, &ribbon_vbo_);
@@ -299,7 +405,7 @@ void Renderer::draw_level(
     for (size_t k = 0; k < emitters; k++)
     {
         const EmitterDef                   *d = nullptr;
-        std::vector<const ParticleSystem *> next, deaths; // (each its own definition)
+        std::vector<const ParticleSystem *> next, deaths, collides; // (each its own definition)
         std::vector<const Emitter *>        trailing;
         gathered_.clear();
         for (const ParticleSystem *s : systems)
@@ -325,6 +431,10 @@ void Renderer::draw_level(
                 {
                     deaths.push_back(&c);
                 }
+                for (const ParticleSystem &c : e.collide_systems())
+                {
+                    collides.push_back(&c);
+                }
             }
         }
         if (!gathered_.empty())
@@ -333,7 +443,7 @@ void Renderer::draw_level(
         }
         if (!trailing.empty())
         {
-            draw_trails(*d, trailing, eye); // (in the batch's blend)
+            draw_trails(*d, trailing, eye);
         }
         if (!next.empty())
         {
@@ -342,6 +452,10 @@ void Renderer::draw_level(
         if (!deaths.empty())
         {
             draw_level(deaths, eye, texture);
+        }
+        if (!collides.empty())
+        {
+            draw_level(collides, eye, texture);
         }
     }
 }
@@ -374,8 +488,14 @@ void Renderer::draw_trails(
                 Color m = d.trail.color.empty() ? Color { 1, 1, 1, 1 - s } : d.trail.color.at(s);
                 c = { p.color.r * m.r, p.color.g * m.g, p.color.b * m.b, p.color.a * m.a };
                 Vec3  along = pts[std::min(k + 1, n - 1)] - pts[k > 0 ? k - 1 : 0];
-                Vec3  side = cross(along, pts[k] - eye);
+                Vec3  up = d.trail.flat ? Vec3 { 0, 1, 0 } : (pts[k] - eye);
+                Vec3  side = cross(along, up);
                 float len = length(side);
+                if (d.trail.flat && len <= 1e-5f)
+                {
+                    side = cross(along, Vec3 { 0, 0, 1 });
+                    len = length(side);
+                }
                 side = len > 0 ? side * (w * 0.5f / len) : Vec3 { };
                 left = pts[k] - side;
                 right = pts[k] + side;
@@ -399,7 +519,17 @@ void Renderer::draw_trails(
     {
         return;
     }
+    if (d.blend == Blend::Alpha || d.blend == Blend::Hybrid)
+    {
+        gl_.BlendFunc(gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+    }
+    else
+    {
+        gl_.BlendFunc(gl::ONE, gl::ONE);
+    }
     gl_.UseProgram(ribbon_program_);
+    gl_.Uniform1f(ru_intensity_, std::max(0.f, d.intensity));
+    gl_.Uniform1i(ru_blend_, static_cast<int>(d.blend));
     gl_.BindVertexArray(ribbon_vao_);
     gl_.BindBuffer(gl::ARRAY_BUFFER, ribbon_vbo_);
     gl_.BufferData(gl::ARRAY_BUFFER, static_cast<intptr_t>(ribbon_.size() * sizeof(RibbonVertex)),
@@ -413,7 +543,7 @@ void Renderer::draw_trails(
 void Renderer::draw_batch(
     const EmitterDef &d, std::vector<Particle> &ps, Vec3 eye, const TextureFor &texture)
 {
-    if (d.blend == Blend::Alpha)
+    if (d.blend == Blend::Alpha || d.blend == Blend::Hybrid)
     {
         auto dist = [&](const Particle &p)
         {
@@ -432,6 +562,10 @@ void Renderer::draw_batch(
     gl_.BindTexture(gl::TEXTURE_2D, tex ? tex : dot_);
     gl_.Uniform2f(u_grid_, tex ? d.texture.columns : 1, tex ? d.texture.rows : 1);
     gl_.Uniform1i(u_facing_, static_cast<int>(d.facing));
+    gl_.Uniform1i(u_sprite_, tex ? 0 : static_cast<int>(d.sprite));
+    gl_.Uniform1f(u_intensity_, std::max(0.f, d.intensity));
+    gl_.Uniform1f(u_stretch_, std::max(0.f, d.stretch));
+    gl_.Uniform1i(u_blend_, static_cast<int>(d.blend));
     gl_.BufferData(gl::ARRAY_BUFFER, static_cast<intptr_t>(ps.size() * sizeof(Particle)), ps.data(),
         gl::STREAM_DRAW);
     gl_.DrawArraysInstanced(gl::TRIANGLE_STRIP, 0, 4, static_cast<int>(ps.size()));

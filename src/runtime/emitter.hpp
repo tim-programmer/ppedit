@@ -43,6 +43,19 @@ enum class Blend
 {
     Additive, // light: sparks, fire
     Alpha,    // cover: smoke; drawn back to front
+    Hybrid,   // premultiplied fire-to-smoke: hot bright colors emit additively, cool colors occlude
+};
+
+// Built-in procedural sprite shapes when no texture file is set (evaluated in the shader).
+enum class Sprite
+{
+    SoftDot, // classic soft circular dot (1 - r^2)
+    Glow,    // multi-exponential core + wide bloom halo
+    Star,    // 4-point diffraction star / glint
+    Ring,    // glowing shockwave / halo ring
+    Spark,   // tapered diamond / streak
+    Bubble,  // translucent orb with Fresnel rim and specular highlight
+    Smoke,   // soft procedural FBM puff
 };
 
 enum class Facing
@@ -78,7 +91,9 @@ struct Burst
 // full width, fading out to the tail.
 struct Trail
 {
-    size_t      length = 0; // points kept; 0: no trail
+    size_t length = 0;       // points kept; 0: no trail
+    float  min_distance = 0; // > 0: append a point only after moving this far (step-independent)
+    bool   flat = false;     // true: horizontal ribbon in XZ (slashes, wakes), else camera-facing
     Ramp<float> width;
     Ramp<Color> color;
 };
@@ -96,6 +111,7 @@ struct EmitterDef
     bool               along_normal = false; // leave along the shape's normal, not `direction`
     std::string        mesh_slot = "mesh";   // the name the game fills (ParticleSystem::set_mesh)
     float              rate = 10;            // particles per second
+    float              rate_per_unit = 0; // particles per unit the parent moves (distance emission)
     Ramp<float>        rate_ramp; // over the system's time, in seconds; replaces `rate` when set
     std::vector<Burst> bursts;
     float              start_delay = 0; // seconds on the system's timeline
@@ -115,8 +131,14 @@ struct EmitterDef
     // Not for particles a stop clears. It never loops.
     std::vector<ParticleSystemDef> on_death;
     float                          on_death_inherit = 0;
+    // One: where each of its particles hits a Collide plane, this system starts (ripples, sparks).
+    std::vector<ParticleSystemDef> on_collide;
+    float                          on_collide_inherit = 0;
     Trail                          trail;
     Texture                        texture;
+    Sprite                         sprite = Sprite::SoftDot; // used when texture.path is empty
+    float                          intensity = 1.f;          // HDR brightness multiplier
+    float                          stretch = 0.05f;          // velocity-facing stretch factor
     Blend                          blend = Blend::Additive;
     Facing                         facing = Facing::Camera;
 };
@@ -169,14 +191,17 @@ public:
 
     std::span<const Particle>       particles() const { return particles_.items(); }
     std::span<const ParticleSystem> children() const;
-    std::span<const ParticleSystem> death_systems() const; // started by on_death
+    std::span<const ParticleSystem> death_systems() const;   // started by on_death
+    std::span<const ParticleSystem> collide_systems() const; // started by on_collide
     // Each particle's trail, oldest point first (its i-th is particles()[i]'s); empty: none.
     std::span<const std::vector<Vec3>> trails() const { return trails_; }
     const EmitterDef                  &def() const { return def_; }
 
 private:
     void spawn(const Particle &parent, Vec3 origin, float age, size_t *systems_left);
-    void died(const Particle &p, size_t *systems_left); // starts its on_death system there
+    void spawn_sub(const std::vector<ParticleSystemDef> &sub, float inherit,
+        ParticleCollection<ParticleSystem> &dest, const Particle &p, size_t *systems_left);
+    void update_sub(ParticleCollection<ParticleSystem> &dest, float dt, size_t *systems_left);
     template <class T> void carry(ParticleCollection<T> &c, Quat turn, const Particle &parent);
     void                    carry_trails(Quat turn, const Particle &parent);
     template <class T>
@@ -189,6 +214,7 @@ private:
     ParticleCollection<Particle>           particles_;
     ParticleCollection<ParticleSystem>     children_;
     ParticleCollection<ParticleSystem>     deaths_;    // (apart: the renderer groups by definition)
+    ParticleCollection<ParticleSystem>     collides_;  // started by on_collide
     std::vector<Particle>                  bases_;     // the children, as particles, for begin()
     std::vector<std::vector<Vec3>>         trails_;    // with particles_, index for index
     std::vector<Vec3>                      mesh_;      // corners, 3 a triangle
@@ -197,9 +223,10 @@ private:
     bool                                   emitting_ = true;
     bool                                   visible_ = true;
     bool                                   flat_ = false;
-    int                                    frames_ = 1; // in the texture atlas
-    float                                  time_ = 0;   // on the system's timeline
-    float                                  debt_ = 0;   // fractional spawns carried over
+    int                                    frames_ = 1;    // in the texture atlas
+    float                                  time_ = 0;      // on the system's timeline
+    float                                  debt_ = 0;      // fractional spawns carried over
+    float                                  dist_debt_ = 0; // fractional distance-based spawns
     bool                                   has_prev_ = false;
     Vec3                                   prev_position_;
     Quat                                   prev_orientation_;

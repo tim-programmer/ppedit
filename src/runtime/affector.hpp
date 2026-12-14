@@ -24,12 +24,14 @@ struct Drag
 };
 struct ColorRamp
 {
-    Ramp<Color> ramp; // over age / lifetime
+    Ramp<Color> ramp;             // over age / lifetime
+    bool        multiply = false; // true: multiplies initial base_color instead of replacing
     bool        enabled = true;
 };
 struct SizeRamp
 {
-    Ramp<float> ramp; // over age / lifetime
+    Ramp<float> ramp;             // over age / lifetime
+    bool        multiply = false; // true: multiplies initial base_size instead of replacing
     bool        enabled = true;
 };
 struct Wind
@@ -42,6 +44,8 @@ struct Turbulence
 {
     float strength = 50;     // acceleration, units per second squared
     float frequency = 0.05f; // of the swirls in space: higher is smaller swirls
+    int   octaves = 2;       // 1 to 4 octaves of tiled 3D curl noise
+    float speed = 1.f;       // time scroll speed through the noise field
     bool  enabled = true;
 };
 struct Attractor
@@ -89,8 +93,17 @@ struct Collide
     bool  kill = false;       // the particle ends at the plane instead
     bool  enabled = true;
 };
+struct Vortex
+{
+    Vec3  point;             // centre of the swirl, in the world
+    Vec3  axis { 0, 1, 0 };  // rotation axis (normalized on use)
+    float strength = 200;    // tangential acceleration (positive: counter-clockwise around axis)
+    float pull = 0;          // inward radial acceleration (negative pushes outward)
+    float min_distance = 10; // softens acceleration close to the axis
+    bool  enabled = true;
+};
 using AffectorDef = std::variant<Gravity, Drag, ColorRamp, SizeRamp, Wind, Turbulence, Attractor,
-    Flocking, SpinRamp, SizeBySpeed, ColorBySpeed, LimitSpeed, Collide>;
+    Flocking, SpinRamp, SizeBySpeed, ColorBySpeed, LimitSpeed, Collide, Vortex>;
 
 inline bool affector_enabled(const AffectorDef &def)
 {

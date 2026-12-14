@@ -2,6 +2,7 @@
 // the definition inspector panel (panel.cpp).
 #pragma once
 
+#include "bloom.hpp"
 #include "effect.hpp"
 #include "library.hpp"
 #include "preview.hpp"
@@ -39,22 +40,24 @@ struct Editor
     void apply_visibility();
 
     // the viewport: GL objects made in init, freed in destroy
-    gp_custom                     custom { };
-    std::unique_ptr<pp::Renderer> renderer;
-    std::unique_ptr<Stage>        stage;
-    pp::gl::Functions             gl;
-    unsigned                      tex = 0, depth = 0, fbo = 0;
-    int                           tw = 0, th = 0;
-    float                         yaw = 0.5f, pitch = 0.35f, distance = 650; // 3D: orbit
-    pp::Vec3                      cam_target { 0, 150, 0 };
-    bool                          flat = false; // 2D: orthographic, looking down -Z
-    float                         pan_x = 0, pan_y = 0, zoom = 1; // 2D: units, px a unit
-    int                           drag_button = 0;
+    gp_custom                      custom { };
+    std::unique_ptr<pp::Renderer>  renderer;
+    std::unique_ptr<pp::BloomPass> bloom;
+    std::unique_ptr<Stage>         stage;
+    pp::gl::Functions              gl;
+    unsigned                       tex = 0, depth = 0, fbo = 0;
+    int                            tw = 0, th = 0;
+    float                          yaw = 0.5f, pitch = 0.35f, distance = 650; // 3D: orbit
+    pp::Vec3                       cam_target { 0, 150, 0 };
+    bool                           flat = false; // 2D: orthographic, looking down -Z
+    float                          pan_x = 0, pan_y = 0, zoom = 1; // 2D: units, px a unit
+    int                            drag_button = 0;
 
     // Viewport presentation toggles (Phase 1: stage context ON by default).
     bool            show_grid = true;
     bool            show_mesh = true;
     bool            show_gizmos = true;
+    bool            use_bloom = true;
     bool            auto_orbit = false;
     bool            clean_view = false;
     Stage::Backdrop backdrop = Stage::Backdrop::Studio;
@@ -216,11 +219,17 @@ struct Panel
     void commit_num_edit(gpuic::Ctx cx);
     void cancel_num_edit(gpuic::Ctx cx);
 
-    // From the root down to the system edited: an emitter's child system, or its on_death one.
+    // From the root down to the system edited: an emitter's child, on_death, or on_collide system.
     struct Down
     {
+        enum class Sub
+        {
+            Child,
+            Death,
+            Collide,
+        };
         size_t emitter = 0;
-        bool   death = false;
+        Sub    sub = Sub::Child;
         bool   operator==(const Down &) const = default;
     };
     std::vector<Down> path;

@@ -21,11 +21,15 @@ struct Particle
     Quat     orientation;
     Vec3     angular_velocity; // radians per second, about an axis in its own frame
     Color    color;
+    Color    base_color; // initial color at spawn (used by multiplying ColorRamp)
     float    size = 1;
+    float    base_size = 1; // initial size at spawn (used by multiplying SizeRamp)
     float    rotation = 0,
              spin = 0; // the sprite's angle in the plane it faces, and its rate (radians)
     float    age = 0, lifetime = 1; // seconds; dies when age reaches lifetime
+    float    frame_t = 0;           // fractional blend [0, 1) to the next atlas frame
     uint16_t frame = 0;             // of the emitter's texture atlas
+    bool     collided = false;      // hit a Collide plane during the current update
 };
 
 // Semi-implicit Euler: velocity first, then position with the new velocity.

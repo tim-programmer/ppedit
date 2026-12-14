@@ -34,16 +34,45 @@ static void from_json(const json &j, Burst &b)
 
 template <class T> static void to_json(json &j, const Ramp<T> &r)
 {
-    j = json::array();
+    json arr = json::array();
     for (const auto &s : r.stops)
     {
-        j.push_back({ s.at, s.value });
+        arr.push_back({ s.at, s.value });
+    }
+    if (r.smooth)
+    {
+        j = { { "smooth", true }, { "stops", std::move(arr) } };
+    }
+    else
+    {
+        j = std::move(arr);
     }
 }
 template <class T> static void from_json(const json &j, Ramp<T> &r)
 {
     r.stops.clear();
-    for (const json &s : j)
+    r.smooth = false;
+    const json *arr = &j;
+    if (j.is_object())
+    {
+        if (j.contains("smooth"))
+        {
+            r.smooth = j["smooth"].get<bool>();
+        }
+        if (j.contains("stops"))
+        {
+            arr = &j["stops"];
+        }
+        else
+        {
+            return;
+        }
+    }
+    if (!arr->is_array())
+    {
+        throw std::runtime_error("ramp stops must be an array");
+    }
+    for (const json &s : *arr)
     {
         r.stops.push_back({ s.at(0).get<float>(), s.at(1).get<T>() });
         if (r.stops.size() > 1 && r.stops.back().at < r.stops[r.stops.size() - 2].at)
@@ -70,8 +99,12 @@ constexpr Name<Link::When> whens[]
 constexpr Name<Shape> shapes[]
     = { { Shape::Point, "point" }, { Shape::Circle, "circle" }, { Shape::Sphere, "sphere" },
           { Shape::Line, "line" }, { Shape::Box, "box" }, { Shape::Mesh, "mesh" } };
-constexpr Name<Space>  spaces[] = { { Space::World, "world" }, { Space::Local, "local" } };
-constexpr Name<Blend>  blends[] = { { Blend::Additive, "additive" }, { Blend::Alpha, "alpha" } };
+constexpr Name<Space> spaces[] = { { Space::World, "world" }, { Space::Local, "local" } };
+constexpr Name<Blend> blends[]
+    = { { Blend::Additive, "additive" }, { Blend::Alpha, "alpha" }, { Blend::Hybrid, "hybrid" } };
+constexpr Name<Sprite> sprites[] = { { Sprite::SoftDot, "soft_dot" }, { Sprite::Glow, "glow" },
+    { Sprite::Star, "star" }, { Sprite::Ring, "ring" }, { Sprite::Spark, "spark" },
+    { Sprite::Bubble, "bubble" }, { Sprite::Smoke, "smoke" } };
 constexpr Name<Facing> facings[]
     = { { Facing::Camera, "camera" }, { Facing::Flat, "flat" }, { Facing::Velocity, "velocity" } };
 constexpr Name<Frames> frame_modes[]
@@ -160,10 +193,18 @@ json affector_to_json(const AffectorDef &a)
     else if (auto c = std::get_if<ColorRamp>(&a))
     {
         j = { { "type", "color_ramp" }, { "ramp", c->ramp } };
+        if (c->multiply)
+        {
+            j["multiply"] = true;
+        }
     }
     else if (auto s = std::get_if<SizeRamp>(&a))
     {
         j = { { "type", "size_ramp" }, { "ramp", s->ramp } };
+        if (s->multiply)
+        {
+            j["multiply"] = true;
+        }
     }
     else if (auto w = std::get_if<Wind>(&a))
     {
@@ -173,6 +214,14 @@ json affector_to_json(const AffectorDef &a)
     {
         j = { { "type", "turbulence" }, { "strength", t->strength },
             { "frequency", t->frequency } };
+        if (t->octaves != 2)
+        {
+            j["octaves"] = t->octaves;
+        }
+        if (t->speed != 1.f)
+        {
+            j["speed"] = t->speed;
+        }
     }
     else if (auto r = std::get_if<SpinRamp>(&a))
     {
@@ -194,6 +243,11 @@ json affector_to_json(const AffectorDef &a)
     {
         j = { { "type", "collide" }, { "point", c->point }, { "normal", c->normal },
             { "bounce", c->bounce }, { "friction", c->friction }, { "kill", c->kill } };
+    }
+    else if (auto v = std::get_if<Vortex>(&a))
+    {
+        j = { { "type", "vortex" }, { "point", v->point }, { "axis", v->axis },
+            { "strength", v->strength }, { "pull", v->pull }, { "min_distance", v->min_distance } };
     }
     else if (auto at = std::get_if<Attractor>(&a))
     {
@@ -238,6 +292,7 @@ AffectorDef affector_from_json(const json &j)
     {
         ColorRamp c;
         get(j, "ramp", c.ramp);
+        get(j, "multiply", c.multiply);
         c.enabled = enabled;
         return c;
     }
@@ -245,6 +300,7 @@ AffectorDef affector_from_json(const json &j)
     {
         SizeRamp s;
         get(j, "ramp", s.ramp);
+        get(j, "multiply", s.multiply);
         s.enabled = enabled;
         return s;
     }
@@ -261,6 +317,9 @@ AffectorDef affector_from_json(const json &j)
         Turbulence t;
         get(j, "strength", t.strength);
         get(j, "frequency", t.frequency);
+        get(j, "octaves", t.octaves);
+        get(j, "speed", t.speed);
+        t.octaves = std::clamp(t.octaves, 1, 4);
         t.enabled = enabled;
         return t;
     }
@@ -311,6 +370,17 @@ AffectorDef affector_from_json(const json &j)
         get(j, "kill", c.kill);
         c.enabled = enabled;
         return c;
+    }
+    if (type == "vortex")
+    {
+        Vortex v;
+        get(j, "point", v.point);
+        get(j, "axis", v.axis);
+        get(j, "strength", v.strength);
+        get(j, "pull", v.pull);
+        get(j, "min_distance", v.min_distance);
+        v.enabled = enabled;
+        return v;
     }
     if (type == "flocking")
     {
@@ -380,10 +450,35 @@ json emitter_to_json(const EmitterDef &e)
     {
         j["enabled"] = false;
     }
+    if (e.rate_per_unit > 0)
+    {
+        j["rate_per_unit"] = e.rate_per_unit;
+    }
+    if (e.sprite != Sprite::SoftDot)
+    {
+        j["sprite"] = name_of(e.sprite, sprites);
+    }
+    if (e.intensity != 1.f)
+    {
+        j["intensity"] = e.intensity;
+    }
+    if (e.stretch != 0.05f)
+    {
+        j["stretch"] = e.stretch;
+    }
     if (e.trail.length)
     {
-        j["trail"] = { { "length", e.trail.length }, { "width", e.trail.width },
+        json tr = { { "length", e.trail.length }, { "width", e.trail.width },
             { "color", e.trail.color } };
+        if (e.trail.min_distance > 0)
+        {
+            tr["min_distance"] = e.trail.min_distance;
+        }
+        if (e.trail.flat)
+        {
+            tr["flat"] = true;
+        }
+        j["trail"] = std::move(tr);
     }
     if (!e.child_system.empty())
     {
@@ -393,6 +488,11 @@ json emitter_to_json(const EmitterDef &e)
     {
         j["on_death"] = system_to_json(e.on_death[0]);
         j["on_death_inherit"] = e.on_death_inherit;
+    }
+    if (!e.on_collide.empty())
+    {
+        j["on_collide"] = system_to_json(e.on_collide[0]);
+        j["on_collide_inherit"] = e.on_collide_inherit;
     }
     return j;
 }
@@ -411,6 +511,7 @@ EmitterDef emitter_from_json(const json &j, int depth)
     get(j, "along_normal", e.along_normal);
     get(j, "mesh_slot", e.mesh_slot);
     get(j, "rate", e.rate);
+    get(j, "rate_per_unit", e.rate_per_unit);
     get(j, "rate_ramp", e.rate_ramp);
     get(j, "bursts", e.bursts);
     get(j, "start_delay", e.start_delay);
@@ -462,6 +563,8 @@ EmitterDef emitter_from_json(const json &j, int depth)
             {
                 throw std::runtime_error("length: up to 256 points");
             }
+            get(t, "min_distance", e.trail.min_distance);
+            get(t, "flat", e.trail.flat);
             get(t, "width", e.trail.width);
             get(t, "color", e.trail.color);
         }
@@ -470,6 +573,9 @@ EmitterDef emitter_from_json(const json &j, int depth)
             throw std::runtime_error("trail." + std::string(ex.what()));
         }
     }
+    get(j, "sprite", e.sprite, sprites);
+    get(j, "intensity", e.intensity);
+    get(j, "stretch", e.stretch);
     get(j, "blend", e.blend, blends);
     get(j, "facing", e.facing, facings);
     if (j.contains("child_system"))
@@ -501,6 +607,22 @@ EmitterDef emitter_from_json(const json &j, int depth)
         catch (const std::exception &ex)
         {
             throw std::runtime_error("on_death." + std::string(ex.what()));
+        }
+    }
+    get(j, "on_collide_inherit", e.on_collide_inherit);
+    if (j.contains("on_collide"))
+    {
+        try
+        {
+            if (depth >= max_depth)
+            {
+                throw std::runtime_error("nested deeper than " + std::to_string(max_depth));
+            }
+            e.on_collide = { system_from_json(j["on_collide"], depth + 1) };
+        }
+        catch (const std::exception &ex)
+        {
+            throw std::runtime_error("on_collide." + std::string(ex.what()));
         }
     }
     return e;
@@ -737,6 +859,10 @@ template <class F> static void each_texture(ParticleSystemDef &def, F &&f)
             each_texture(child, f);
         }
         for (ParticleSystemDef &child : e.on_death)
+        {
+            each_texture(child, f);
+        }
+        for (ParticleSystemDef &child : e.on_collide)
         {
             each_texture(child, f);
         }

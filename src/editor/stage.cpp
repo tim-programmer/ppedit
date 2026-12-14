@@ -535,6 +535,19 @@ void Stage::draw_gizmos(const pp::Camera &cam, const pp::EmitterDef &e, pp::Vec3
                 push_line(col->point, col->point + n * 42.f, collide_col);
             }
         }
+        else if (auto *vx = std::get_if<pp::Vortex>(&a))
+        {
+            const pp::Color vortex_col { 0.78f, 0.56f, 0.98f, 0.75f };
+            pp::Vec3        ax_n = vx->axis;
+            float           len = pp::length(ax_n);
+            ax_n = len > 1e-5f ? ax_n * (1.f / len) : pp::Vec3 { 0, 1, 0 };
+            pp::Vec3 u, v;
+            basis(ax_n, u, v);
+            float r = std::max(vx->min_distance, 18.f);
+            push_circle(vx->point, u, v, r, vortex_col, 32);
+            push_circle(vx->point, u, v, r * 1.8f, { 0.78f, 0.56f, 0.98f, 0.35f }, 32);
+            push_line(vx->point - ax_n * 35.f, vx->point + ax_n * 55.f, vortex_col);
+        }
     }
 
     gl_.UseProgram(line_prog_);

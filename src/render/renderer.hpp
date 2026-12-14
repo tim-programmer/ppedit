@@ -51,7 +51,7 @@ private:
     std::string   error_;
     unsigned      program_ = 0, vao_ = 0, vbo_ = 0, dot_ = 0;
     int           u_view_ = -1, u_proj_ = -1, u_t_ = -1, u_facing_ = -1, u_grid_ = -1, u_eye_ = -1,
-                  u_tex_ = -1;
+                  u_tex_ = -1, u_sprite_ = -1, u_intensity_ = -1, u_stretch_ = -1, u_blend_ = -1;
     void          draw_level(
         const std::vector<const ParticleSystem *> &systems, Vec3 eye, const TextureFor &texture);
     void draw_batch(
@@ -66,7 +66,7 @@ private:
         float across; // -1 to 1 over its width: the edges fade
     };
     unsigned                  ribbon_program_ = 0, ribbon_vao_ = 0, ribbon_vbo_ = 0;
-    int                       ru_view_ = -1, ru_proj_ = -1;
+    int                       ru_view_ = -1, ru_proj_ = -1, ru_intensity_ = -1, ru_blend_ = -1;
     float                     since_ = 0; // the system's time since its last update, while drawing
     std::vector<RibbonVertex> ribbon_;
 
