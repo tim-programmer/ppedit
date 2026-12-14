@@ -23,6 +23,7 @@ struct Camera
 // away, a 57 degree field of view. 2D: orthographic down -Z, `zoom` px a unit, the origin 40 px
 // above the bottom centre.
 Camera orbit_camera(float yaw, float pitch, float distance, float aspect);
+Camera orbit_camera(float yaw, float pitch, float distance, float aspect, Vec3 target);
 Camera flat_camera(float pan_x, float pan_y, float zoom, float width, float height);
 
 // The GL texture name to draw an emitter with; 0 draws a soft round dot.

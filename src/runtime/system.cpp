@@ -77,6 +77,14 @@ void ParticleSystem::set_mesh(const std::string &slot, std::span<const Vec3> cor
     }
 }
 
+void ParticleSystem::set_emitter_visible(size_t index, bool on)
+{
+    if (index < emitters_.size())
+    {
+        emitters_[index].set_visible(on);
+    }
+}
+
 void ParticleSystem::set_transform(Vec3 p, Quat q)
 {
     if (!driven_)

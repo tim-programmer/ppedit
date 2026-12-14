@@ -1,19 +1,21 @@
-// ppedit: the particle editor. The definition panel (panel.cpp) edits a system that runs live,
-// drawn by the GL renderer into a gp_custom viewport.
+// ppedit: the particle editor. Top header bar, stage viewport with 3D grid/mesh/gizmos, unified
+// transport + interactive timeline, and the definition inspector panel (panel.cpp).
 #include "editor.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 
 using namespace gpuic;
 
-static const Color BASE = rgb(0x1e1e2e), SURFACE = rgb(0x313244), HOVER = rgb(0x45475a);
-static const Color TEXT = rgb(0xcdd6f4), SUBTEXT = rgb(0x9399b2), RED = rgb(0xf38ba8);
-static const Color ACCENT = rgb(0x89b4fa);
+static const Color BG = rgb(0x13141c), PANEL_BG = rgb(0x1b1d28), SURFACE = rgb(0x252838);
+static const Color HOVER = rgb(0x32364c), BORDER = rgb(0x2f3348);
+static const Color TEXT = rgb(0xdde3f8), SUBTEXT = rgb(0x8e95b0), RED = rgb(0xf38ba8);
+static const Color ACCENT = rgb(0x7aa2f7), WARM = rgb(0xff9e64), GREEN = rgb(0x9ece6a);
 
 static double now_s()
 {
@@ -22,9 +24,10 @@ static double now_s()
 }
 
 // The prototype's default effect, in 3D: an orange fountain fading to purple.
-static pp::ParticleSystemDef default_system()
+pp::ParticleSystemDef default_system()
 {
     pp::EmitterDef e;
+    e.name = "Fountain";
     e.shape = pp::Shape::Circle;
     e.radius = 5;
     e.rate = 2000;
@@ -46,13 +49,29 @@ static pp::ParticleSystemDef default_system()
     return s;
 }
 
-// out = a b, column-major
 // The circle's point at `t` seconds, facing along it (+X turned onto the direction of travel).
 static void on_circle(const Preview &p, double t, pp::Vec3 &at, pp::Quat &facing)
 {
     float a = static_cast<float>(2 * 3.14159265358979 * p.turns * t);
     at = { p.radius * std::cos(a), p.height, p.radius * std::sin(a) };
     facing = pp::from_axis_angle({ 0, 1, 0 }, -(a + 3.14159265f / 2));
+}
+
+void Editor::apply_visibility()
+{
+    pp::ParticleSystem *s = root();
+    if (!s)
+    {
+        return;
+    }
+    if (solo_emitter >= static_cast<int>(s->emitters().size()))
+    {
+        solo_emitter = -1;
+    }
+    for (size_t i = 0; i < s->emitters().size(); i++)
+    {
+        s->set_emitter_visible(i, solo_emitter < 0 || static_cast<int>(i) == solo_emitter);
+    }
 }
 
 void Editor::restart()
@@ -68,6 +87,7 @@ void Editor::restart()
             }
         });
     effect->set_seed_lock(seed_lock);
+    apply_visibility();
     start_motion();
     play_time = 0;
     fired.clear();
@@ -79,6 +99,7 @@ void Editor::seek(float t)
         && (effect->running().front().system->state() == pp::ParticleSystem::State::Paused
             || effect->running().front().system->state() == pp::ParticleSystem::State::Stopped);
     effect->begin();
+    apply_visibility();
     fired.clear(); // (a seek replays no events)
     start_motion();
     effect->advance(t, [this](float dt) { move(dt); });
@@ -113,6 +134,194 @@ const Preview &Editor::preview_of(const std::string &effect_key)
         found = previews.emplace(effect_key, load_preview(effect_key)).first;
     }
     return found->second;
+}
+
+void Editor::reset_camera()
+{
+    pan_x = pan_y = 0;
+    zoom = 1;
+    yaw = 0.5f;
+    pitch = 0.35f;
+    distance = 650;
+    cam_target = { 0, 150, 0 };
+    auto_orbit = false;
+}
+
+void Editor::set_camera_preset(int preset)
+{
+    flat = false;
+    auto_orbit = false;
+    if (preset == 0) // Perspective 3/4
+    {
+        yaw = 0.5f;
+        pitch = 0.35f;
+    }
+    else if (preset == 1) // Front (+Z looking toward origin)
+    {
+        yaw = 0.f;
+        pitch = 0.08f;
+    }
+    else if (preset == 2) // Side (+X)
+    {
+        yaw = 1.5707963f;
+        pitch = 0.08f;
+    }
+    else if (preset == 3) // Top-down
+    {
+        yaw = 0.f;
+        pitch = 1.48f;
+    }
+}
+
+static void expand_bounds(const pp::ParticleSystem &s, pp::Vec3 &lo, pp::Vec3 &hi, bool &any)
+{
+    auto add = [&](pp::Vec3 p, float pad)
+    {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+        {
+            return;
+        }
+        pad = std::clamp(pad, 0.f, 500.f);
+        if (!any)
+        {
+            lo = { p.x - pad, p.y - pad, p.z - pad };
+            hi = { p.x + pad, p.y + pad, p.z + pad };
+            any = true;
+        }
+        else
+        {
+            lo.x = std::min(lo.x, p.x - pad);
+            lo.y = std::min(lo.y, p.y - pad);
+            lo.z = std::min(lo.z, p.z - pad);
+            hi.x = std::max(hi.x, p.x + pad);
+            hi.y = std::max(hi.y, p.y + pad);
+            hi.z = std::max(hi.z, p.z + pad);
+        }
+    };
+    for (const pp::Emitter &e : s.emitters())
+    {
+        if (!e.def().enabled || !e.visible())
+        {
+            continue;
+        }
+        for (const pp::Particle &p : e.particles())
+        {
+            add(p.position, p.size * 0.5f);
+        }
+        for (auto list : { e.children(), e.death_systems() })
+        {
+            for (const pp::ParticleSystem &c : list)
+            {
+                expand_bounds(c, lo, hi, any);
+            }
+        }
+    }
+}
+
+void Editor::frame_effect()
+{
+    pp::Vec3 lo { }, hi { };
+    bool     any = false;
+    for (const pp::Effect::Running &r : effect->running())
+    {
+        expand_bounds(*r.system, lo, hi, any);
+    }
+    if (!any)
+    {
+        for (const pp::EmitterDef &e : def.emitters)
+        {
+            float pad = std::max({ e.radius, e.extent.x * 0.5f, e.extent.y * 0.5f, 40.f });
+            lo = any ? pp::Vec3 { std::min(lo.x, e.offset.x - pad),
+                std::min(lo.y, e.offset.y - pad), std::min(lo.z, e.offset.z - pad) }
+                     : pp::Vec3 { e.offset.x - pad, e.offset.y - pad, e.offset.z - pad };
+            hi = any ? pp::Vec3 { std::max(hi.x, e.offset.x + pad),
+                std::max(hi.y, e.offset.y + pad), std::max(hi.z, e.offset.z + pad) }
+                     : pp::Vec3 { e.offset.x + pad, e.offset.y + pad, e.offset.z + pad };
+            any = true;
+        }
+    }
+    if (!any)
+    {
+        reset_camera();
+        return;
+    }
+    pp::Vec3 mid = (lo + hi) * 0.5f;
+    float    radius = std::max(pp::length(hi - lo) * 0.5f, 40.f);
+    if (flat)
+    {
+        pan_x = mid.x;
+        pan_y = mid.y - 120.f;
+        zoom = std::clamp(220.f / radius, 0.05f, 10.f);
+    }
+    else
+    {
+        cam_target = mid;
+        distance = std::clamp(radius * 2.4f, 80.f, 8000.f);
+    }
+}
+
+void Editor::toggle_play()
+{
+    using State = pp::ParticleSystem::State;
+    const auto &run = effect->running();
+    State       was = run.empty() ? State::Ended : run.front().system->state();
+    if (was == State::Running || was == State::Finishing)
+    {
+        effect->pause();
+    }
+    else
+    {
+        effect->run();
+        if (was == State::Ended || was == State::Stopped)
+        {
+            apply_visibility();
+            start_motion();
+            play_time = 0;
+            fired.clear();
+        }
+    }
+}
+
+void Editor::restart_play()
+{
+    effect->stop();
+    effect->run();
+    apply_visibility();
+    start_motion();
+    play_time = 0;
+    fired.clear();
+}
+
+void Editor::step_once()
+{
+    using State = pp::ParticleSystem::State;
+    const auto &run = effect->running();
+    State       was = run.empty() ? State::Ended : run.front().system->state();
+    bool        steps = was != State::Running && was != State::Finishing;
+    bool        again = was == State::Ended;
+    effect->step();
+    if (again)
+    {
+        apply_visibility();
+        start_motion();
+        play_time = 0;
+        fired.clear();
+    }
+    if (steps)
+    {
+        play_time += root() ? root()->def().step : pp::FixedStep::dt;
+    }
+}
+
+void Editor::toggle_library(Ctx cx)
+{
+    browsing = !browsing;
+    if (browsing)
+    {
+        clean_view = false;
+        list_effects();
+    }
+    cx.notify();
 }
 
 void Editor::start_motion()
@@ -202,7 +411,8 @@ void Editor::init(const gp_gpu *gpu)
         return;
     }
     renderer = std::make_unique<pp::Renderer>(get);
-    error = renderer->error();
+    stage = std::make_unique<Stage>(get);
+    error = !renderer->error().empty() ? renderer->error() : stage->error();
     gl.GenTextures(1, &tex);
     gl.GenRenderbuffers(1, &depth);
     gl.GenFramebuffers(1, &fbo);
@@ -223,7 +433,6 @@ unsigned Editor::texture(const pp::EmitterDef &e)
     }
     unsigned name = 0;
     int      w = 0, h = 0;
-    // (rows top first, as the renderer's atlas UVs expect; straight alpha, as its shader takes)
     uint8_t *px = gp_image_decode_file(path.c_str(), &w, &h);
     if (px)
     {
@@ -255,7 +464,8 @@ void Editor::destroy()
         {
             gl.DeleteTextures(1, &name);
         }
-        textures.clear(); // (a later window has a new context: they load again)
+        textures.clear();
+        stage.reset();
         renderer.reset();
         gl.DeleteFramebuffers(1, &fbo);
         gl.DeleteRenderbuffers(1, &depth);
@@ -278,7 +488,7 @@ uint64_t Editor::draw(const gp_custom_frame *f)
     if (renderer)
     {
         if (tw != f->px_width || th != f->px_height)
-        { // the element changed size: the targets follow
+        {
             tw = f->px_width;
             th = f->px_height;
             gl.BindTexture(pp::gl::TEXTURE_2D, tex);
@@ -294,15 +504,43 @@ uint64_t Editor::draw(const gp_custom_frame *f)
         }
         gl.BindFramebuffer(pp::gl::FRAMEBUFFER, fbo);
         gl.Viewport(0, 0, tw, th);
-        gl.ClearColor(0.067f, 0.067f, 0.106f, 1); // (gpuic sets the clear color back itself)
+        gl.DepthMask(1);
+        gl.ClearColor(0.055f, 0.060f, 0.088f, 1);
         gl.Clear(pp::gl::COLOR_BUFFER_BIT | pp::gl::DEPTH_BUFFER_BIT);
         pp::Camera cam = flat ? pp::flat_camera(pan_x, pan_y, zoom, f->width, f->height)
-                              : pp::orbit_camera(yaw, pitch, distance, f->width / f->height);
+                              : pp::orbit_camera(yaw, pitch, distance,
+                                    f->width / std::max(f->height, 1.f), cam_target);
+        if (stage)
+        {
+            stage->draw_backdrop(backdrop, tw, th);
+            if (show_grid)
+            {
+                stage->draw_grid(cam, flat);
+            }
+            if (show_mesh && !mesh.empty())
+            {
+                pp::ParticleSystem *r = root();
+                pp::Vec3            pos = r ? r->position : pp::Vec3 { };
+                pp::Quat            rot = r ? r->orientation : pp::Quat { };
+                stage->draw_mesh(cam, mesh, pos, rot);
+            }
+        }
         for (const pp::Effect::Running &r : effect->running())
         {
             renderer->draw(*r.system, cam, [this](const pp::EmitterDef &e) { return texture(e); });
         }
-        out = tex; // gpuic sets back the rest of the state it uses itself
+        if (stage && show_gizmos && !clean_view && app)
+        {
+            const Panel *pn = static_cast<const Panel *>(gp_entity_get(app, panel));
+            if (const pp::EmitterDef *sel = pn ? pn->selected_root_emitter() : nullptr)
+            {
+                pp::ParticleSystem *r = root();
+                pp::Vec3            pos = r ? r->position : pp::Vec3 { };
+                pp::Quat            rot = r ? r->orientation : pp::Quat { };
+                stage->draw_gizmos(cam, *sel, pos, rot, flat);
+            }
+        }
+        out = tex;
     }
     if (!logged)
     {
@@ -316,14 +554,11 @@ uint64_t Editor::draw(const gp_custom_frame *f)
     return out;
 }
 
-// Captures the opened effect, still at the origin, from the view's camera at the export's size
-// (in 2D at the same scale), and writes the sheet or the GIF.
 void Editor::run_export(const gp_custom_frame *f)
 {
     namespace fs = std::filesystem;
     fs::path path(export_path);
     export_path.clear();
-    // its kind's extension, added when another is typed (walk.png for Godot: walk.png.tres)
     const char *extension = export_kind == ExportKind::Gif ? ".gif"
         : export_kind == ExportKind::Godot                 ? ".tres"
                                                            : ".png";
@@ -333,12 +568,13 @@ void Editor::run_export(const gp_custom_frame *f)
     }
     pp::CaptureSettings s = preview.capture;
     if (export_kind == ExportKind::Gif)
-    { // a frame an update: at the step the panel's slider sets
+    {
         s.fps = 1 / def.step;
     }
     float        w = static_cast<float>(s.width), h = static_cast<float>(s.height);
-    pp::Camera   cam = flat ? pp::flat_camera(pan_x, pan_y, zoom, w, h)
-                            : pp::orbit_camera(yaw, pitch, distance, w / std::max(h, 1.f));
+    pp::Camera   cam = flat
+        ? pp::flat_camera(pan_x, pan_y, zoom, w, h)
+        : pp::orbit_camera(yaw, pitch, distance, w / std::max(h, 1.f), cam_target);
     pp::Captured frames;
     std::string  err;
     bool         ok = pp::capture(
@@ -354,12 +590,11 @@ void Editor::run_export(const gp_custom_frame *f)
         ? "exported " + std::to_string(frames.images.size()) + " frames to " + path.string()
         : "export failed: " + err;
     if (ok && export_kind == ExportKind::Gif && s.fps > 50)
-    { // (a GIF's delays are hundredths of a second, and viewers slow anything under 2)
+    {
         export_status += " (a GIF plays at most 50 frames a second: this one plays slower)";
     }
 }
 
-// A gp_image handle is generational: only {0, 0} is none (the first image has index 0).
 static bool has_image(gp_image i) { return i.index != 0 || i.generation != 0; }
 
 static std::filesystem::path thumb_path(const std::filesystem::path &effect)
@@ -393,24 +628,23 @@ void Editor::list_effects()
         std::sort(files.begin(), files.end());
         for (const fs::path &f : files)
         {
-            Listed   l { f.string(), f.stem().string(), example };
-            fs::path thumb = thumb_path(f);
-            // (stale once it, or an effect it links to, is newer: a link may start in the picture)
+            Listed             l { f.string(), f.stem().string(), example };
+            fs::path           thumb = thumb_path(f);
             pp::Library        lib;
             std::string        err;
             fs::file_time_type newest = fs::last_write_time(f, e);
             if (lib.load(f.string(), err))
             {
-                const auto &def = *lib.find(pp::Library::key(l.path));
-                l.duration = def.duration;
-                l.loop = def.loop;
+                const auto &d = *lib.find(pp::Library::key(l.path));
+                l.duration = d.duration;
+                l.loop = d.loop;
                 for (const std::string &k : lib.keys())
                 {
                     newest = std::max(newest, fs::last_write_time(k, e));
                 }
             }
             if (fs::exists(thumb, e) && fs::last_write_time(thumb, e) >= newest)
-            { // (cached, and not older than the effect)
+            {
                 l.thumb = gp_image_load_file(app, thumb.string().c_str());
                 l.tried = has_image(l.thumb);
             }
@@ -419,7 +653,6 @@ void Editor::list_effects()
     }
 }
 
-// Sample one-shots early, while short bursts are still visible.
 void Editor::make_thumbnail(const gp_custom_frame *f)
 {
     constexpr uint32_t SIZE = 128;
@@ -429,7 +662,7 @@ void Editor::make_thumbnail(const gp_custom_frame *f)
         {
             continue;
         }
-        l.tried = true; // (once: one that cannot be made is not tried every frame)
+        l.tried = true;
         pp::Library lib;
         std::string err;
         if (!lib.load(l.path, err))
@@ -440,7 +673,7 @@ void Editor::make_thumbnail(const gp_custom_frame *f)
         const pp::ParticleSystemDef &d = *lib.find(k);
         pp::CaptureSettings          s;
         s.width = s.height = SIZE;
-        s.seconds = 1 / s.fps; // (one frame)
+        s.seconds = 1 / s.fps;
         s.transparent = false;
         s.start = std::min({ d.duration * 0.5f, pp::settle_time(d), 2.f });
         if (!d.loop && !d.emitters.empty())
@@ -457,11 +690,10 @@ void Editor::make_thumbnail(const gp_custom_frame *f)
                 cam, s, [this](const pp::EmitterDef &e) { return texture(e); },
                 [this](pp::Effect::Running &r) { fill_meshes(*r.system); }, c, err))
         {
-            pp::write_png(
-                c.images[0], SIZE, SIZE, thumb_path(l.path).string(), err); // (else not kept)
+            pp::write_png(c.images[0], SIZE, SIZE, thumb_path(l.path).string(), err);
             l.thumb = gp_image_from_rgba(app, SIZE, SIZE, c.images[0].data());
         }
-        return; // one a frame: the editor stays responsive while they are made
+        return;
     }
 }
 
@@ -477,11 +709,13 @@ void Editor::open_listed(size_t i)
     static_cast<Panel *>(gp_entity_get(app, panel))->load_effect(Ctx(&pc), path);
 }
 
-// The viewport's pointer: in 3D dragging orbits, in 2D it pans; the wheel zooms. `self` is the
-// Editor, the view that built the element.
+// Viewport pointer: in 3D left-drag orbits, right/middle/Shift-drag pans camera target; in 2D drag
+// pans; wheel zooms.
 static void view_press(void *self, gp_ctx *, const gp_mouse_event *ev, void *)
 {
-    static_cast<Editor *>(self)->last = ev->position;
+    Editor &ed = *static_cast<Editor *>(self);
+    ed.last = ev->position;
+    ed.drag_button = ev->button;
 }
 
 static void view_drag(void *self, gp_ctx *, const gp_mouse_event *ev, void *)
@@ -493,23 +727,35 @@ static void view_drag(void *self, gp_ctx *, const gp_mouse_event *ev, void *)
     }
     float dx = ev->position.x - ed.last.x, dy = ev->position.y - ed.last.y;
     if (ed.flat)
-    { // pan: the scene follows the pointer
+    {
         ed.pan_x -= dx / ed.zoom;
         ed.pan_y += dy / ed.zoom;
     }
+    else if (ed.drag_button == GP_MOUSE_RIGHT || ed.drag_button == GP_MOUSE_MIDDLE
+        || (ev->mods & GP_MOD_SHIFT))
+    {
+        float    scale = ed.distance * 0.0018f;
+        float    cy = std::cos(ed.yaw), sy = std::sin(ed.yaw);
+        pp::Vec3 right { cy, 0, -sy };
+        float    sp = std::sin(ed.pitch), cp = std::cos(ed.pitch);
+        pp::Vec3 up { -sy * sp, cp, -cy * sp };
+        ed.cam_target += right * (-dx * scale) + up * (dy * scale);
+    }
     else
-    { // orbit
+    {
+        ed.auto_orbit = false;
         ed.yaw += dx * 0.01f;
-        ed.pitch = std::fmin(1.5f, std::fmax(-1.5f, ed.pitch + dy * 0.01f));
+        ed.pitch = std::fmin(1.52f, std::fmax(-1.52f, ed.pitch + dy * 0.01f));
     }
     ed.last = ev->position;
 }
 
-static void view_wheel(void *self, gp_ctx *, const gp_wheel_event *ev, void *)
+static void view_wheel(void *self, gp_ctx *cx, const gp_wheel_event *ev, void *)
 {
     Editor &ed = *static_cast<Editor *>(self);
     if (ed.browsing)
     {
+        gp_propagate(cx);
         return;
     }
     if (ed.flat)
@@ -518,35 +764,50 @@ static void view_wheel(void *self, gp_ctx *, const gp_wheel_event *ev, void *)
     }
     else
     {
-        ed.distance = std::fmin(10000.f, std::fmax(50.f, ed.distance * std::exp(ev->dy * 0.002f)));
+        ed.distance = std::fmin(10000.f, std::fmax(40.f, ed.distance * std::exp(ev->dy * 0.002f)));
     }
 }
+
+static const char *const shape_labels[] = { "point", "circle", "sphere", "line", "box", "mesh" };
 
 std::vector<Editor::Row> Editor::timeline(float &length) const
 {
     std::vector<Row> rows;
     float            d = std::max(def.duration, def.step);
-    float            life = 0; // its particles' longest: the end link fires when they are gone
+    float            life = 0;
     length = d;
     for (size_t i = 0; i < def.emitters.size(); i++)
     {
         const pp::EmitterDef &e = def.emitters[i];
-        Row                   r { "emitter " + std::to_string(i + 1), { } };
-        float                 start = e.start_delay;
-        life = std::max(life, e.life.max);
-        // it emits from its delay to the end of its rate ramp (or on, if the ramp ends above 0)
+        std::string           label = std::to_string(i + 1) + "  "
+            + (e.name.empty() ? shape_labels[static_cast<int>(e.shape)] : e.name);
+        Row   r { label, { }, 0.f, !e.enabled, "" };
+        float start = e.start_delay;
+        float max_life = std::max(e.life.min, e.life.max);
+        life = std::max(life, max_life);
         float end = e.rate_ramp.empty() || e.rate_ramp.stops.back().value > 0
             ? d
             : std::min(d, e.rate_ramp.stops.back().at);
+        float last_emit = start;
         if ((e.rate > 0 || !e.rate_ramp.empty()) && end > start)
         {
             r.spans.push_back({ start, end });
+            last_emit = end;
         }
         for (const pp::Burst &b : e.bursts)
         {
             if (start + b.time < d)
             {
                 r.spans.push_back({ start + b.time, start + b.time });
+                last_emit = std::max(last_emit, start + b.time);
+            }
+        }
+        if (!r.spans.empty())
+        {
+            r.tail_end = def.loop ? std::min(d, last_emit + max_life) : last_emit + max_life;
+            if (!def.loop)
+            {
+                length = std::max(length, r.tail_end);
             }
         }
         rows.push_back(std::move(r));
@@ -554,7 +815,8 @@ std::vector<Editor::Row> Editor::timeline(float &length) const
     for (const pp::Link &l : def.links)
     {
         std::string name = std::filesystem::path(l.start).stem().string();
-        Row r { l.when == pp::Link::When::Event ? name + " (" + l.event + "!)" : name, { } };
+        Row r { l.when == pp::Link::When::Event ? name + " (" + l.event + "!)" : name, { }, 0.f,
+            false, l.start };
         std::vector<float> starts;
         if (l.when == pp::Link::When::Time)
         {
@@ -576,59 +838,237 @@ std::vector<Editor::Row> Editor::timeline(float &length) const
         for (float s : starts)
         {
             r.spans.push_back({ s, s + span });
-            length = std::max(
-                length, s + (linked ? linked->duration : 0)); // (a loop: one round shown)
+            length = std::max(length, s + (linked ? linked->duration : 0));
         }
         rows.push_back(std::move(r));
     }
     return rows;
 }
 
-// Under the viewport: the rows, a ruler of seconds and the playhead; a click or drag seeks.
-static Element timeline_view(const Editor &ed)
+static Element chip(const char *label, bool active)
 {
-    constexpr float          LABEL_W = 130, ROW_H = 14, GAP = 4;
+    return div()
+        .px(9)
+        .py(4)
+        .rounded(5)
+        .bg(active ? ACCENT : SURFACE)
+        .hover_bg(active ? ACCENT : HOVER)
+        .cursor_pointer()
+        .child(text(label).text_size(12).text_color(active ? BG : TEXT));
+}
+
+// Unified transport bar + interactive timeline below the viewport.
+static Element timeline_view(const Editor &ed, const Panel *pn)
+{
+    static const char *names[] = { "running", "paused", "stopped", "finishing", "ended" };
+    using State = pp::ParticleSystem::State;
+    const pp::ParticleSystem *lead
+        = ed.effect->running().empty() ? nullptr : ed.effect->running().front().system.get();
+    State st = lead ? lead->state() : State::Ended;
+    bool  playing = st == State::Running || st == State::Finishing;
+
+    auto transport_btn = [](const char *label, bool active)
+    {
+        return div()
+            .px(10)
+            .py(4)
+            .rounded(5)
+            .bg(active ? ACCENT : SURFACE)
+            .hover_bg(active ? ACCENT : HOVER)
+            .cursor_pointer()
+            .child(text(label).text_size(12).font_bold().text_color(active ? BG : TEXT));
+    };
+
+    Element speeds = div().flex_row().items_center().gap(3);
+    for (float sp : { 0.25f, 0.5f, 1.f, 2.f })
+    {
+        bool on = std::fabs(ed.play_speed - sp) < 1e-3f;
+        speeds.child(div()
+                .px(7)
+                .py(3)
+                .rounded(4)
+                .bg(on ? ACCENT : BG)
+                .hover_bg(on ? ACCENT : HOVER)
+                .cursor_pointer()
+                .on_click(
+                    [sp](Editor &self, Ctx cx)
+                    {
+                        self.play_speed = sp;
+                        cx.notify();
+                    })
+                .child(text(gp_fmt("%gx", sp))
+                        .text_size(11)
+                        .font_mono()
+                        .text_color(on ? BG : SUBTEXT)));
+    }
+
+    Element header = div()
+                         .flex_row()
+                         .flex_wrap()
+                         .items_center()
+                         .gap(6)
+                         .child(transport_btn(playing ? "Pause" : "Play", !playing)
+                                 .on_click(
+                                     [](Editor &self, Ctx cx)
+                                     {
+                                         self.toggle_play();
+                                         cx.notify();
+                                     }))
+                         .child(transport_btn("Step", false)
+                                 .on_click(
+                                     [](Editor &self, Ctx cx)
+                                     {
+                                         self.step_once();
+                                         cx.notify();
+                                     }))
+                         .child(transport_btn("Stop", false)
+                                 .on_click(
+                                     [](Editor &self, Ctx cx)
+                                     {
+                                         self.effect->stop();
+                                         self.start_motion();
+                                         self.play_time = 0;
+                                         self.fired.clear();
+                                         cx.notify();
+                                     }))
+                         .child(transport_btn("Finish", false)
+                                 .on_click(
+                                     [](Editor &self, Ctx cx)
+                                     {
+                                         self.effect->finish();
+                                         cx.notify();
+                                     }))
+                         .child(div().w(6))
+                         .child(std::move(speeds))
+                         .child(div().w(6))
+                         .child(chip("Seed lock", ed.seed_lock)
+                                 .on_click(
+                                     [](Editor &self, Ctx cx)
+                                     {
+                                         self.seed_lock = !self.seed_lock;
+                                         self.effect->set_seed_lock(self.seed_lock);
+                                         cx.notify();
+                                     }))
+                         .child(div().flex_1())
+                         .child(text(gp_fmt("%.2f / %g s   ·   %s", lead ? lead->time() : 0.f,
+                                         ed.def.duration, names[static_cast<int>(st)]))
+                                 .text_size(12)
+                                 .font_mono()
+                                 .text_color(SUBTEXT));
+
+    constexpr float          LABEL_W = 148, ROW_H = 16, GAP = 4;
     float                    length = 0;
     std::vector<Editor::Row> rows = ed.timeline(length);
-    float track = std::max(ed.view_w - LABEL_W - 2 * 8 - 8, 40.f); // (its padding, the gap)
-    float px = track / length;
-    std::vector<Element> labels, tracks;
-    // the ruler: a tick every step, fewer than about ten
+    float                    track = std::max(ed.view_w - LABEL_W - 2 * 10 - 10, 40.f);
+    float                    px = track / length;
+    std::vector<Element>     labels, tracks;
+
     float   raw = length / 10, ten = std::pow(10.f, std::floor(std::log10(raw)));
     float   step = ten * (raw <= ten ? 1 : raw <= 2 * ten ? 2 : raw <= 5 * ten ? 5 : 10);
     Element ruler = div().w(track).h(ROW_H).relative();
-    for (int k = 0; k * step <= length + 1e-4f && k * step * px < track - 16;
-        k++) // (room for its text)
+    for (int k = 0; k * step <= length + 1e-4f && k * step * px < track - 18; k++)
     {
-        ruler = std::move(ruler).child(text(gp_fmt("%g", k * step))
+        ruler = std::move(ruler).child(text(gp_fmt("%gs", k * step))
                 .absolute()
                 .left(k * step * px + 2)
-                .top(0)
+                .top(1)
                 .text_size(10)
+                .font_mono()
                 .text_color(SUBTEXT));
     }
-    labels.push_back(text("seconds").h(ROW_H).text_size(11).text_color(SUBTEXT));
+    labels.push_back(text("timeline").h(ROW_H).text_size(11).text_color(SUBTEXT));
     tracks.push_back(std::move(ruler));
+
+    size_t sel_emitter = pn && pn->path.empty() ? pn->selected : SIZE_MAX;
     for (size_t i = 0; i < rows.size(); i++)
     {
         bool    link = i >= ed.def.emitters.size();
-        Element row = div().w(track).h(ROW_H).relative().rounded(3).bg(BASE);
-        for (const auto &[a, b] : rows[i].spans)
+        bool    sel = !link && i == sel_emitter;
+        Element row = div().w(track).h(ROW_H).relative().rounded(3).bg(BG);
+        if (!link && rows[i].tail_end > 0 && !rows[i].spans.empty())
         {
-            float x = std::min(a, length) * px,
-                  w = std::max((std::min(b, length) - std::min(a, length)) * px, 3.f);
+            float a = std::clamp(rows[i].spans.front().first, 0.f, length);
+            float b = std::clamp(rows[i].tail_end, a, length);
+            float tx = a * px;
+            float tw_px = std::max((b - a) * px, 3.f);
             row = std::move(row).child(div()
                     .absolute()
-                    .left(std::min(x, track - 3))
-                    .top(0)
-                    .w(w)
-                    .h(ROW_H)
-                    .rounded(3)
-                    .bg(link ? rgb(0xa6e3a1) : ACCENT));
+                    .left(std::min(tx, track - 3))
+                    .top(3)
+                    .w(std::min(tw_px, track - std::min(tx, track - 3)))
+                    .h(ROW_H - 6)
+                    .rounded(2)
+                    .bg(with_alpha(rows[i].disabled ? SUBTEXT : ACCENT, 0.22f)));
         }
-        labels.push_back(text(rows[i].label.c_str()).h(ROW_H).text_size(11).text_color(TEXT));
+        for (const auto &[raw_a, raw_b] : rows[i].spans)
+        {
+            bool  burst = raw_b <= raw_a + 1e-5f;
+            float a = std::clamp(raw_a, 0.f, length);
+            float b = std::clamp(raw_b, a, length);
+            float x = a * px;
+            float w = burst ? 4.f : std::max((b - a) * px, 3.f);
+            Color bar_col = rows[i].disabled ? with_alpha(SUBTEXT, 0.4f)
+                : link                       ? GREEN
+                : burst                      ? WARM
+                                             : (sel ? ACCENT : with_alpha(ACCENT, 0.72f));
+            row = std::move(row).child(div()
+                    .absolute()
+                    .left(std::min(x, track - 4))
+                    .top(burst ? 1.f : 2.f)
+                    .w(std::min(w, track - std::min(x, track - 4)))
+                    .h(burst ? ROW_H - 2 : ROW_H - 4)
+                    .rounded(2)
+                    .bg(bar_col));
+        }
+
+        if (!link)
+        {
+            labels.push_back(div()
+                    .h(ROW_H)
+                    .px(4)
+                    .rounded(3)
+                    .bg(sel ? SURFACE : transparent())
+                    .hover_bg(HOVER)
+                    .cursor_pointer()
+                    .on_click(
+                        [i](Editor &self, Ctx cx)
+                        {
+                            gp_ctx pc = gp_ctx_for(self.app, self.panel);
+                            Panel *p = static_cast<Panel *>(gp_entity_get(self.app, self.panel));
+                            p->path.clear();
+                            p->page = Panel::Page::Emitters;
+                            p->select_emitter(Ctx(&pc), i);
+                            cx.notify();
+                        })
+                    .child(text(rows[i].label.c_str())
+                            .text_size(11)
+                            .text_color(rows[i].disabled ? SUBTEXT : (sel ? ACCENT : TEXT))));
+        }
+        else
+        {
+            size_t link_idx = i - ed.def.emitters.size();
+            labels.push_back(div()
+                    .h(ROW_H)
+                    .px(4)
+                    .rounded(3)
+                    .hover_bg(HOVER)
+                    .cursor_pointer()
+                    .on_click(
+                        [link_idx](Editor &self, Ctx cx)
+                        {
+                            if (link_idx < self.def.links.size())
+                            {
+                                gp_ctx pc = gp_ctx_for(self.app, self.panel);
+                                static_cast<Panel *>(gp_entity_get(self.app, self.panel))
+                                    ->load_effect(Ctx(&pc), self.def.links[link_idx].start);
+                                cx.notify();
+                            }
+                        })
+                    .child(text(rows[i].label.c_str()).text_size(11).text_color(GREEN)));
+        }
         tracks.push_back(std::move(row));
     }
+
     float t = ed.def.loop ? std::fmod(ed.play_time, std::max(ed.def.duration, ed.def.step))
                           : std::min(ed.play_time, length);
     auto  seek_to = [track, length](Editor &self, Ctx cx, const gp_mouse_event &ev)
@@ -637,93 +1077,147 @@ static Element timeline_view(const Editor &ed)
         cx.notify();
     };
     return div()
-        .flex_row()
+        .flex_col()
         .gap(8)
-        .p(8)
+        .p(10)
         .rounded(8)
-        .bg(SURFACE)
-        .max_h(170)
-        .overflow_y_scroll()
-        .child(div().w(LABEL_W).flex_col().gap(GAP).children(labels))
+        .bg(PANEL_BG)
+        .border_1()
+        .border_color(BORDER)
+        .child(std::move(header))
         .child(div()
-                .w(track)
-                .flex_col()
-                .gap(GAP)
-                .relative()
-                .cursor_pointer()
-                .on_mouse_down(seek_to)
-                .on_drag(seek_to)
-                .children(tracks)
-                .child(div().absolute().left(t * px).top(0).w(2).h_full().bg(RED)));
+                .flex_row()
+                .gap(10)
+                .max_h(135)
+                .overflow_y_scroll()
+                .child(div().w(LABEL_W).flex_col().gap(GAP).children(labels))
+                .child(div()
+                        .w(track)
+                        .flex_col()
+                        .gap(GAP)
+                        .relative()
+                        .cursor_pointer()
+                        .on_mouse_down(seek_to)
+                        .on_drag(seek_to)
+                        .children(tracks)
+                        .child(div().absolute().left(t * px).top(0).w(2).h_full().bg(WARM))));
 }
 
 Element Editor::render(Ctx)
 {
-    static const char *names[] = { "running", "paused", "stopped", "finishing", "ended" };
-    auto               control = [](const char *label, void (pp::Effect::*fn)())
+    Panel *pn = app ? static_cast<Panel *>(gp_entity_get(app, panel)) : nullptr;
+
+    // Unified top application bar: Library, title, quick file actions, Undo/Redo, status pill.
+    std::string title
+        = key == "(unsaved)" ? "Untitled" : std::filesystem::path(key).stem().string();
+    if (pn && pn->modified())
     {
-        return div()
-            .px(12)
-            .py(5)
-            .rounded(6)
-            .bg(SURFACE)
-            .hover_bg(HOVER)
-            .cursor_pointer()
-            .on_click(
-                [fn](Editor &self, Ctx cx)
-                {
-                    // Step steps a paused, stopped or ended effect (the slider follows only
-                    // then); Run or Step on an ended one starts it again, from its start.
-                    using State = pp::ParticleSystem::State;
-                    const auto &run = self.effect->running();
-                    State       was = run.empty() ? State::Ended : run.front().system->state();
-                    bool        steps = fn == &pp::Effect::step && was != State::Running
-                        && was != State::Finishing;
-                    bool again = was == State::Ended
-                        && (fn == &pp::Effect::run || fn == &pp::Effect::step);
-                    (self.effect.get()->*fn)();
-                    if (again || fn == &pp::Effect::stop)
-                    {
-                        self.start_motion(); // (the first effect, made again)
-                        self.play_time = 0;
-                        self.fired.clear();
-                    }
-                    if (steps)
-                    {
-                        self.play_time += self.root() ? self.root()->def().step : pp::FixedStep::dt;
-                    }
-                    cx.notify(); // the status line, even while paused
-                })
-            .child(text(label).text_size(13));
-    };
-    auto view_button = [](const char *label, bool on, bool to_flat)
+        title += " *";
+    }
+    std::string banner_msg;
+    bool        banner_err = false;
+    if (!error.empty())
     {
-        return div()
-            .px(12)
-            .py(5)
-            .rounded(6)
-            .bg(on ? ACCENT : SURFACE)
-            .hover_bg(on ? ACCENT : HOVER)
-            .cursor_pointer()
-            .on_click(
-                [to_flat](Editor &self, Ctx cx)
-                {
-                    self.flat = to_flat;
-                    cx.notify();
-                })
-            .child(
-                text(label).text_size(13).when(on, [](Element t) { return t.text_color(BASE); }));
-    };
-    auto motion_button = [this](const char *label, Preview::Motion m)
+        banner_msg = error;
+        banner_err = true;
+    }
+    else if (!texture_error.empty())
     {
-        bool on = preview.motion == m;
-        return div()
-            .px(12)
-            .py(5)
-            .rounded(6)
-            .bg(on ? ACCENT : SURFACE)
-            .hover_bg(on ? ACCENT : HOVER)
-            .cursor_pointer()
+        banner_msg = texture_error;
+        banner_err = true;
+    }
+    else if (!export_status.empty())
+    {
+        banner_msg = export_status;
+        banner_err = export_failed;
+    }
+    else if (pn && !pn->status.empty())
+    {
+        banner_msg = pn->status;
+        banner_err = pn->status_is_error;
+    }
+
+    auto header_bar
+        = div()
+              .flex_row()
+              .items_center()
+              .gap(8)
+              .px(10)
+              .py(6)
+              .rounded(8)
+              .bg(PANEL_BG)
+              .border_1()
+              .border_color(BORDER)
+              .child(chip(browsing ? "Close library" : "Library", browsing)
+                      .on_click([](Editor &self, Ctx cx) { self.toggle_library(cx); }))
+              .child(text(title.c_str()).text_size(14).font_bold().text_color(TEXT).px(4))
+              .child(chip("New", false)
+                      .on_click(
+                          [](Editor &self, Ctx cx)
+                          {
+                              gp_ctx pc = gp_ctx_for(self.app, self.panel);
+                              static_cast<Panel *>(gp_entity_get(self.app, self.panel))
+                                  ->new_effect(Ctx(&pc));
+                              cx.notify();
+                          }))
+              .child(chip("Open...", false)
+                      .on_click(
+                          [](Editor &self, Ctx cx)
+                          {
+                              gp_ctx pc = gp_ctx_for(self.app, self.panel);
+                              static_cast<Panel *>(gp_entity_get(self.app, self.panel))
+                                  ->open_dialog(Ctx(&pc));
+                              cx.notify();
+                          }))
+              .child(chip("Save", false)
+                      .on_click(
+                          [](Editor &self, Ctx cx)
+                          {
+                              gp_ctx pc = gp_ctx_for(self.app, self.panel);
+                              static_cast<Panel *>(gp_entity_get(self.app, self.panel))
+                                  ->save_current(Ctx(&pc));
+                              cx.notify();
+                          }))
+              .child(chip("Save as...", false)
+                      .on_click(
+                          [](Editor &self, Ctx cx)
+                          {
+                              gp_ctx pc = gp_ctx_for(self.app, self.panel);
+                              static_cast<Panel *>(gp_entity_get(self.app, self.panel))
+                                  ->save_as_dialog(Ctx(&pc));
+                              cx.notify();
+                          }))
+              .child(div().w(6))
+              .child(chip(gp_fmt("Undo (%zu)", pn ? pn->undo_steps.size() : 0), false)
+                      .on_click(
+                          [](Editor &self, Ctx cx)
+                          {
+                              gp_ctx pc = gp_ctx_for(self.app, self.panel);
+                              static_cast<Panel *>(gp_entity_get(self.app, self.panel))
+                                  ->undo(Ctx(&pc));
+                              cx.notify();
+                          }))
+              .child(chip(gp_fmt("Redo (%zu)", pn ? pn->redo_steps.size() : 0), false)
+                      .on_click(
+                          [](Editor &self, Ctx cx)
+                          {
+                              gp_ctx pc = gp_ctx_for(self.app, self.panel);
+                              static_cast<Panel *>(gp_entity_get(self.app, self.panel))
+                                  ->redo(Ctx(&pc));
+                              cx.notify();
+                          }))
+              .child(div().flex_1())
+              .child(banner_msg.empty() ? nullptr
+                                        : text(banner_msg.c_str())
+                                              .text_size(12)
+                                              .text_color(banner_err ? RED : SUBTEXT));
+
+    // Single slim Viewport HUD row.
+    static const char *const bg_names[]
+        = { "BG: Studio", "BG: Dark", "BG: Grey", "BG: Light", "BG: Checker" };
+    auto motion_btn = [this](const char *label, Preview::Motion m)
+    {
+        return chip(label, preview.motion == m)
             .on_click(
                 [m](Editor &self, Ctx cx)
                 {
@@ -732,189 +1226,157 @@ Element Editor::render(Ctx)
                     gp_notify(&pc);
                     self.start_motion();
                     cx.notify();
-                })
-            .child(
-                text(label).text_size(13).when(on, [](Element t) { return t.text_color(BASE); }));
+                });
     };
-    // the first running system speaks for the chain; a button for each event its effects know
-    const pp::ParticleSystem *lead
-        = effect->running().empty() ? nullptr : effect->running().front().system.get();
+    auto preset_btn = [](const char *label, int p)
+    {
+        return chip(label, false)
+            .on_click(
+                [p](Editor &self, Ctx cx)
+                {
+                    self.set_camera_preset(p);
+                    cx.notify();
+                });
+    };
+
+    auto viewport_hud = div()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(5)
+                            .px(8)
+                            .py(6)
+                            .rounded(8)
+                            .bg(PANEL_BG)
+                            .border_1()
+                            .border_color(BORDER)
+                            .child(chip("3D", !flat)
+                                    .on_click(
+                                        [](Editor &self, Ctx cx)
+                                        {
+                                            self.flat = false;
+                                            cx.notify();
+                                        }))
+                            .child(chip("2D", flat)
+                                    .on_click(
+                                        [](Editor &self, Ctx cx)
+                                        {
+                                            self.flat = true;
+                                            cx.notify();
+                                        }))
+                            .child(div().w(4))
+                            .child(preset_btn("Persp", 0))
+                            .child(preset_btn("Front", 1))
+                            .child(preset_btn("Side", 2))
+                            .child(preset_btn("Top", 3))
+                            .child(chip("Frame", false)
+                                    .on_click(
+                                        [](Editor &self, Ctx cx)
+                                        {
+                                            self.frame_effect();
+                                            cx.notify();
+                                        }))
+                            .child(chip("Orbit", auto_orbit)
+                                    .on_click(
+                                        [](Editor &self, Ctx cx)
+                                        {
+                                            self.auto_orbit = !self.auto_orbit;
+                                            cx.notify();
+                                        }))
+                            .child(div().w(6))
+                            .child(chip("Grid", show_grid)
+                                    .on_click(
+                                        [](Editor &self, Ctx cx)
+                                        {
+                                            self.show_grid = !self.show_grid;
+                                            cx.notify();
+                                        }))
+                            .child(chip("Mesh", show_mesh)
+                                    .on_click(
+                                        [](Editor &self, Ctx cx)
+                                        {
+                                            self.show_mesh = !self.show_mesh;
+                                            cx.notify();
+                                        }))
+                            .child(chip("Gizmos", show_gizmos)
+                                    .on_click(
+                                        [](Editor &self, Ctx cx)
+                                        {
+                                            self.show_gizmos = !self.show_gizmos;
+                                            cx.notify();
+                                        }))
+                            .child(chip(bg_names[static_cast<int>(backdrop)], false)
+                                    .on_click(
+                                        [](Editor &self, Ctx cx)
+                                        {
+                                            self.backdrop = static_cast<Stage::Backdrop>(
+                                                (static_cast<int>(self.backdrop) + 1) % 5);
+                                            cx.notify();
+                                        }))
+                            .child(div().flex_1())
+                            .child(motion_btn("Still", Preview::Motion::Still))
+                            .child(motion_btn("Circle", Preview::Motion::Circle))
+                            .child(motion_btn("Fly", Preview::Motion::Fly))
+                            .child(div().w(4))
+                            .child(chip("Clean", clean_view)
+                                    .on_click(
+                                        [](Editor &self, Ctx cx)
+                                        {
+                                            self.clean_view = !self.clean_view;
+                                            cx.notify();
+                                        }));
+
+    // Chain event trigger pills overlaid at bottom-left of viewport.
     std::vector<Element>     event_buttons;
     std::vector<std::string> events = library.events();
     for (size_t i = 0; i < events.size(); i++)
     {
         event_buttons.push_back(div()
-                .px(12)
-                .py(5)
-                .rounded(6)
-                .bg(SURFACE)
-                .hover_bg(HOVER)
+                .px(10)
+                .py(4)
+                .rounded(5)
+                .bg(with_alpha(WARM, 0.90f))
+                .hover_bg(WARM)
                 .cursor_pointer()
                 .on_click(
                     [i](Editor &self, Ctx cx)
-                    { // (by index: a handler keeps plain captures, and runs after this frame)
+                    {
                         std::vector<std::string> now = self.library.events();
                         if (i < now.size())
                         {
                             size_t before = self.effect->running().size();
                             self.effect->trigger(now[i]);
-                            if (self.effect->running().size() > before) // (it started something)
-                            { // at the time the timeline shows: a loop's goes round
+                            if (self.effect->running().size() > before)
+                            {
                                 float d = std::max(self.def.duration, self.def.step);
-                                self.fired.push_back(
-                                    { now[i], self.def.loop ? std::fmod(self.play_time, d) : self.play_time });
+                                self.fired.push_back({ now[i],
+                                    self.def.loop ? std::fmod(self.play_time, d)
+                                                  : self.play_time });
                             }
                         }
                         cx.notify();
                     })
-                .child(text(gp_fmt("%s!", events[i].c_str())).text_size(13)));
+                .child(text(gp_fmt("%s!", events[i].c_str()))
+                        .text_size(12)
+                        .font_bold()
+                        .text_color(BG)));
     }
-    // the opened effect's time: click or drag to seek (step 17)
-    constexpr float SLIDER_W = 180;
-    float           length = std::max(def.duration, def.step);
-    float           at
-        = def.loop ? std::fmod(play_time, length) / length : std::fmin(play_time / length, 1.f);
-    auto seek_to = [](Editor &self, Ctx cx, const gp_mouse_event &ev)
-    {
-        float t = std::clamp(ev.local.x / SLIDER_W, 0.f, 1.f)
-            * std::max(self.def.duration, self.def.step);
-        self.seek(t);
-        cx.notify();
-    };
-    auto time_slider = div()
-                           .w(SLIDER_W)
-                           .h(10)
-                           .rounded(5)
-                           .bg(SURFACE)
-                           .cursor_pointer()
-                           .on_mouse_down(seek_to)
-                           .on_drag(seek_to)
-                           .child(div().w(SLIDER_W * at).h(10).rounded(5).bg(ACCENT));
-    // two rows: playing it and how it is seen; then where in it, its events, and how it is doing
-    auto top = div()
-                   .flex_wrap()
-                   .flex_row()
-                   .items_center()
-                   .gap(8)
-                   .child(control("Run", &pp::Effect::run))
-                   .child(control("Pause", &pp::Effect::pause))
-                   .child(control("Step", &pp::Effect::step))
-                   .child(control("Stop", &pp::Effect::stop))
-                   .child(control("Finish", &pp::Effect::finish))
-                   .child(div().w(12))
-                   .child(view_button("2D", flat, true))
-                   .child(view_button("3D", !flat, false))
-                   .child(div()
-                           .px(10)
-                           .py(5)
-                           .rounded(6)
-                           .bg(SURFACE)
-                           .hover_bg(HOVER)
-                           .cursor_pointer()
-                           .on_click(
-                               [](Editor &self, Ctx cx)
-                               {
-                                   self.pan_x = self.pan_y = 0;
-                                   self.zoom = 1;
-                                   self.yaw = 0.5f;
-                                   self.pitch = 0.35f;
-                                   self.distance = 650;
-                                   cx.notify();
-                               })
-                           .child(text("Reset view").text_size(13)))
-                   .child(div().w(12))
-                   .child(motion_button("Still", Preview::Motion::Still))
-                   .child(motion_button("Circle", Preview::Motion::Circle))
-                   .child(motion_button("Fly", Preview::Motion::Fly))
-                   .child(div().w(12))
-                   .child(div()
-                           .px(12)
-                           .py(5)
-                           .rounded(6)
-                           .bg(browsing ? ACCENT : SURFACE)
-                           .hover_bg(browsing ? ACCENT : HOVER)
-                           .cursor_pointer()
-                           .on_click(
-                               [](Editor &self, Ctx cx)
-                               {
-                                   self.browsing = !self.browsing;
-                                   if (self.browsing)
-                                   {
-                                       self.list_effects();
-                                   }
-                                   cx.notify();
-                               })
-                           .child(text(browsing ? "Close library" : "Library")
-                                   .text_size(13)
-                                   .when(browsing, [](Element t) { return t.text_color(BASE); })));
-    auto toolbar
-        = div()
-              .flex_col()
-              .gap(6)
-              .child(std::move(top))
-              .child(div()
-                      .flex_row()
-                      .items_center()
-                      .gap(8)
-                      .flex_wrap()
-                      .child(time_slider)
-                      .child(div()
-                              .px(10)
-                              .py(5)
-                              .rounded(6)
-                              .bg(seed_lock ? ACCENT : SURFACE)
-                              .hover_bg(seed_lock ? ACCENT : HOVER)
-                              .cursor_pointer()
-                              .on_click(
-                                  [](Editor &self, Ctx cx)
-                                  {
-                                      self.seed_lock = !self.seed_lock;
-                                      self.effect->set_seed_lock(self.seed_lock);
-                                      cx.notify();
-                                  })
-                              .child(text("seed lock")
-                                      .text_size(13)
-                                      .when(
-                                          seed_lock, [](Element t) { return t.text_color(BASE); })))
-                      .child(text(gp_fmt("%s   %zu particles   t %.2f s   %.0f fps",
-                                      lead ? names[static_cast<int>(lead->state())] : "ended",
-                                      effect->particle_count(), lead ? lead->time() : 0.f, fps))
-                              .text_size(13)
-                              .font_mono()
-                              .text_color(SUBTEXT))
-                      .child(error.empty() ? nullptr
-                                           : text(error.c_str()).text_size(13).text_color(RED))
-                      .child(texture_error.empty()
-                              ? nullptr
-                              : text(texture_error.c_str()).text_size(13).text_color(RED))
-                      .child(export_status.empty() ? nullptr
-                                                   : text(export_status.c_str())
-                                                         .text_size(13)
-                                                         .text_color(export_failed ? RED : SUBTEXT))
-                      .children(event_buttons));
-    // the browser, over the viewport: the examples, then the effects folder
+
+    // The library browser overlay.
     auto make_browser = [&]
     {
         Element filters = div().flex_row().flex_wrap().items_center().gap(6).child(
-            div().w(210).child(raw(gp_child_view(search_input))));
+            div().w(220).child(raw(gp_child_view(search_input))));
         auto add_filter = [&](const char *label, Filter value)
         {
-            bool active = filter == value;
-            filters.child(div()
-                    .px(10)
-                    .py(5)
-                    .rounded(5)
-                    .bg(active ? ACCENT : SURFACE)
-                    .hover_bg(active ? ACCENT : HOVER)
-                    .cursor_pointer()
+            filters.child(chip(label, filter == value)
                     .on_click(
                         [value](Editor &self, Ctx cx)
                         {
                             self.filter = value;
                             gp_scroll_to(cx.raw(), self.browser_scroll, 0, 0);
                             cx.notify();
-                        })
-                    .child(text(label).text_size(13).text_color(active ? BASE : TEXT)));
+                        }));
         };
         add_filter("All", Filter::All);
         add_filter("Loops", Filter::Loops);
@@ -957,9 +1419,12 @@ Element Editor::render(Ctx)
                                                                .text_size(11)
                                                                .text_color(SUBTEXT));
                 cells.push_back(div()
-                        .w(136)
-                        .p(4)
+                        .w(140)
+                        .p(6)
                         .rounded(8)
+                        .bg(PANEL_BG)
+                        .border_1()
+                        .border_color(BORDER)
                         .flex_col()
                         .gap(4)
                         .hover_bg(HOVER)
@@ -971,9 +1436,9 @@ Element Editor::render(Ctx)
                                 cx.notify();
                             })
                         .child(std::move(pic))
-                        .child(text(l.name.c_str()).text_size(13).font_bold())
+                        .child(text(l.name.c_str()).text_size(12).font_bold())
                         .child(text(l.duration > 0
-                                ? gp_fmt("%s   %g s", l.loop ? "Loop" : "One-shot", l.duration)
+                                ? gp_fmt("%s · %g s", l.loop ? "Loop" : "One-shot", l.duration)
                                 : "Unavailable")
                                 .text_size(11)
                                 .text_color(SUBTEXT)));
@@ -983,8 +1448,8 @@ Element Editor::render(Ctx)
                 continue;
             }
             sections.push_back(
-                text(gp_fmt("%s  /  %zu", examples ? "Examples" : "My effects", cells.size()))
-                    .text_size(15)
+                text(gp_fmt("%s  (%zu)", examples ? "Examples" : "My effects", cells.size()))
+                    .text_size(14)
                     .font_bold()
                     .text_color(ACCENT));
             sections.push_back(div().flex_row().flex_wrap().gap(8).children(cells));
@@ -1005,9 +1470,9 @@ Element Editor::render(Ctx)
             .h_full()
             .p(12)
             .flex_col()
-            .gap(8)
+            .gap(10)
             .rounded(8)
-            .bg(BASE)
+            .bg(BG)
             .child(std::move(filters))
             .child(div()
                     .flex_1()
@@ -1017,56 +1482,231 @@ Element Editor::render(Ctx)
                     .track_scroll(browser_scroll)
                     .children(sections));
     };
+
+    const char *hint = clean_view ? "Press H or Esc to show UI   ·   Space play/pause   ·   O orbit"
+        : flat                    ? "Drag pan · Scroll zoom · F frame · Space play · H clean"
+               : "Drag orbit · Right-drag pan · Scroll zoom · 1-4 views · F frame";
+
     auto viewport
         = gpuic::custom(custom)
               .flex_1()
-              .rounded(8)
+              .rounded(clean_view ? 0 : 8)
               .on_mouse_down(view_press)
               .on_drag(view_drag)
               .on_wheel(view_wheel)
-              .child(text(
-                  flat ? "Drag to pan   /   Scroll to zoom" : "Drag to orbit   /   Scroll to zoom")
+              .child(div()
                       .absolute()
-                      .left(14)
-                      .top(12)
-                      .text_size(12)
-                      .text_color(SUBTEXT))
+                      .left(12)
+                      .top(10)
+                      .px(8)
+                      .py(3)
+                      .rounded(5)
+                      .bg(with_alpha(BG, 0.55f))
+                      .child(text(hint).text_size(11).text_color(SUBTEXT)))
+              .when(!browsing && !event_buttons.empty(),
+                  [&](Element v)
+                  {
+                      return std::move(v).child(
+                          div().absolute().left(12).bottom(12).flex_row().gap(6).children(
+                              event_buttons));
+                  })
+              .when(!browsing,
+                  [&](Element v)
+                  {
+                      return std::move(v).child(div()
+                              .absolute()
+                              .right(12)
+                              .bottom(12)
+                              .px(8)
+                              .py(3)
+                              .rounded(5)
+                              .bg(with_alpha(BG, 0.65f))
+                              .child(text(
+                                  gp_fmt("%zu particles · %.0f fps%s", effect->particle_count(),
+                                      fps, solo_emitter >= 0 ? " · SOLO" : ""))
+                                      .text_size(11)
+                                      .font_mono()
+                                      .text_color(solo_emitter >= 0 ? WARM : SUBTEXT)));
+                  })
               .when(browsing, [&](Element v) { return std::move(v).child(make_browser()); });
+
+    if (clean_view)
+    {
+        return div().size_full().flex_col().bg(BG).text_color(TEXT).child(std::move(viewport));
+    }
+
     return div()
         .size_full()
-        .flex_row()
-        .gap(12)
-        .p(12)
-        .bg(BASE)
+        .flex_col()
+        .gap(8)
+        .p(8)
+        .bg(BG)
         .text_color(TEXT)
-        .child(raw(gp_child_view_cached(panel)))
+        .child(std::move(header_bar))
         .child(div()
                 .flex_1()
-                .flex_col()
-                .gap(12)
-                .child(std::move(toolbar))
-                .child(std::move(viewport))
-                .child(timeline_view(*this)));
+                .flex_row()
+                .gap(8)
+                .child(raw(gp_child_view_cached(panel)))
+                .child(div()
+                        .flex_1()
+                        .flex_col()
+                        .gap(8)
+                        .child(std::move(viewport_hud))
+                        .child(std::move(viewport))
+                        .child(timeline_view(*this, pn))));
 }
 
-// Each frame: the simulation advances, the viewport draws again, the status line changes. The
-// panel is a cached view, so it is not built again.
+// Probe for Phase 1 editor actions (CLAUDE.md: run changed editor actions through a probe printing
+// resulting state, including checking fields populated by loads/dialogs).
+static void run_probe(Editor &ed)
+{
+    gp_ctx pc = gp_ctx_for(ed.app, ed.panel);
+    Panel *pn = static_cast<Panel *>(gp_entity_get(ed.app, ed.panel));
+    Ctx    pcx(&pc);
+    bool   ok = true;
+    auto   expect = [&](bool cond, const char *what)
+    {
+        if (!cond)
+        {
+            std::fprintf(stderr, "probe FAIL: %s\n", what);
+            ok = false;
+        }
+    };
+
+    // 1. Load summon.json (has preview mesh) and verify file_input and mesh_input fields.
+    std::string summon = std::string(PPEDIT_EXAMPLES) + "/summon.json";
+    pn->load_effect(pcx, summon, true);
+    expect(ed.def.emitters.size() == 4, "summon emitters");
+    expect(!ed.mesh.empty(), "summon preview mesh loaded");
+    expect(std::string(gp_text_input_text(ed.app, pn->file_input)).find("summon.json")
+            != std::string::npos,
+        "file_input shows summon.json");
+    expect(std::string(gp_text_input_text(ed.app, pn->mesh_input)).find("creature.obj")
+            != std::string::npos,
+        "mesh_input shows creature.obj");
+
+    // 2. Rename emitter 0, toggle disable/enable, test solo visibility, undo/redo.
+    pn->select_emitter(pcx, 0);
+    ed.def.emitters[0].name = "Sigil";
+    pn->changed(pcx);
+    pn->sync_inputs(pcx);
+    expect(std::string(gp_text_input_text(ed.app, pn->emitter_name_input)) == "Sigil",
+        "emitter_name_input synced");
+    ed.def.emitters[0].enabled = false;
+    pn->changed(pcx);
+    expect(!ed.def.emitters[0].enabled, "emitter disabled");
+    pn->undo(pcx);
+    expect(ed.def.emitters[0].enabled, "undo restored emitter enabled");
+    pn->redo(pcx);
+    expect(!ed.def.emitters[0].enabled, "redo re-applied emitter disabled");
+    pn->undo(pcx);
+    ed.solo_emitter = 1;
+    ed.apply_visibility();
+    expect(ed.root() && !ed.root()->emitters()[0].visible() && ed.root()->emitters()[1].visible(),
+        "solo isolates emitter 1");
+    ed.solo_emitter = -1;
+    ed.apply_visibility();
+
+    // 3. Inline numeric edit: valid, negative, zero, huge clamping, and cancel.
+    auto edit_dur = [&](const char *txt)
+    {
+        pn->begin_num_edit(pcx, &ed.def.duration, ed.def.duration, false,
+            [&](float v) { ed.def.duration = std::clamp(v, 0.05f, 1e4f); });
+        gp_text_input_set_text(pcx.raw(), pn->num_input, txt);
+        pn->commit_num_edit(pcx);
+    };
+    edit_dur("8.5");
+    expect(std::fabs(ed.def.duration - 8.5f) < 1e-3f, "inline numeric commit");
+    edit_dur("-50");
+    expect(ed.def.duration >= 0.05f, "inline numeric clamps negative");
+    edit_dur("0");
+    expect(ed.def.duration >= 0.05f, "inline numeric clamps zero");
+    edit_dur("1e9");
+    expect(ed.def.duration <= 1e4f, "inline numeric clamps huge");
+    float before_cancel = ed.def.duration;
+    pn->begin_num_edit(pcx, &ed.def.duration, ed.def.duration, false,
+        [&](float v) { ed.def.duration = std::clamp(v, 0.05f, 1e4f); });
+    gp_text_input_set_text(pcx.raw(), pn->num_input, "3.25");
+    pn->cancel_num_edit(pcx);
+    expect(std::fabs(ed.def.duration - before_cancel) < 1e-3f, "cancel_num_edit leaves value");
+
+    // 3b. Color picker stays open on channel edit via picker_edit.
+    pn->open_picker(pcx, &ed.def.emitters[0].color_min, { 100, 100 });
+    pn->pick_h = 0.25f;
+    pn->pick_s = 0.8f;
+    pn->pick_v = 0.9f;
+    pn->set_picked(pcx);
+    expect(pn->picking == &ed.def.emitters[0].color_min, "color picker stays open on set_picked");
+    pn->picking = nullptr;
+
+    // 4. Affector reorder and bypass toggle.
+    expect(ed.def.emitters[0].affectors.size() >= 2, "summon emitter 0 affectors");
+    size_t idx0 = ed.def.emitters[0].affectors[0].index();
+    size_t idx1 = ed.def.emitters[0].affectors[1].index();
+    std::swap(ed.def.emitters[0].affectors[0], ed.def.emitters[0].affectors[1]);
+    pn->changed(pcx);
+    expect(ed.def.emitters[0].affectors[0].index() == idx1
+            && ed.def.emitters[0].affectors[1].index() == idx0,
+        "affector reorder");
+    pp::set_affector_enabled(ed.def.emitters[0].affectors[0], false);
+    pn->changed(pcx);
+    expect(!pp::affector_enabled(ed.def.emitters[0].affectors[0]), "affector disabled");
+
+    // 5. Camera presets, framing, playback speed, clean view, toggle play, New effect.
+    ed.set_camera_preset(3);
+    expect(ed.pitch > 1.4f, "top camera preset");
+    ed.frame_effect();
+    expect(ed.distance >= 80.f, "frame effect distance");
+    ed.play_speed = 0.5f;
+    ed.clean_view = true;
+    ed.clean_view = false;
+    ed.toggle_play();
+    expect(ed.root()->state() == pp::ParticleSystem::State::Paused, "toggle_play pauses");
+    ed.toggle_play();
+    expect(ed.root()->state() == pp::ParticleSystem::State::Running, "toggle_play resumes");
+    pn->new_effect(pcx, true);
+    expect(ed.key == "(unsaved)" && ed.def.emitters.size() == 1
+            && ed.def.emitters[0].name == "Fountain",
+        "new_effect resets to starter");
+
+    std::printf("probe: ok=%d file=%s emitters=%zu mesh_tris=%zu\n", ok ? 1 : 0,
+        gp_text_input_text(ed.app, pn->file_input), ed.def.emitters.size(), ed.mesh.size() / 3);
+    std::fflush(stdout);
+    gp_quit(ed.app);
+    if (!ok)
+    {
+        std::exit(1);
+    }
+}
+
 void Editor::tick(Ctx cx, double time)
 {
     float dt = last_time > 0 ? static_cast<float>(time - last_time) : 0;
     last_time = time;
     if (dt > 0)
-    { // smoothed over about ten frames, so it can be read
+    {
         fps = fps > 0 ? fps + (1 / dt - fps) * 0.1f : 1 / dt;
     }
-    move(dt);
+    if (auto_orbit && !flat && !browsing)
+    {
+        yaw += dt * 0.45f;
+    }
+    float sim_dt = dt * play_speed;
+    move(sim_dt);
     if (!effect->running().empty()
         && (effect->running().front().system->state() == pp::ParticleSystem::State::Running
             || effect->running().front().system->state() == pp::ParticleSystem::State::Finishing))
     {
-        play_time += dt;
+        play_time += sim_dt;
     }
-    effect->update(dt);
+    effect->update(sim_dt);
+    if (logged && !probed && std::getenv("PPEDIT_PROBE"))
+    {
+        probed = true;
+        run_probe(*this);
+        return;
+    }
     gp_custom_invalidate(cx.raw()->app, custom);
     cx.notify();
     cx.next_frame([](Editor &self, Ctx cx, double t) { self.tick(cx, t); });
@@ -1082,6 +1722,7 @@ int main()
             Editor        *ed = app.get(view);
             ed->start = start;
             ed->app = app;
+            ed->self_id = view.id;
             const char *docs = app.user_folder(GP_FOLDER_DOCUMENTS);
             const char *home = app.user_folder(GP_FOLDER_HOME);
             ed->effects_folder = std::string(docs ? docs : home ? home : ".") + "/ppedit";
@@ -1094,12 +1735,12 @@ int main()
             gp_text_input_options path { };
             path.text = "effect.json";
             path.placeholder = "file path";
-            path.font_size = 13;
+            path.font_size = 12;
             gp_text_input_options search { };
             search.owner = view.id;
-            search.placeholder = "Search effects";
+            search.placeholder = "Search effects...";
             search.max_bytes = 128;
-            search.font_size = 13;
+            search.font_size = 12;
             search.on_change = [](void *self, gp_ctx *cx, gp_entity, void *)
             {
                 gp_scroll_to(cx, static_cast<Editor *>(self)->browser_scroll, 0, 0);
@@ -1107,6 +1748,7 @@ int main()
             };
             ed->search_input = gp_text_input_new(app, &search);
             ed->browser_scroll = gp_scroll_new(app);
+
             Panel p;
             p.scroll = gp_scroll_new(app);
             p.ed = ed;
@@ -1120,46 +1762,280 @@ int main()
             p.event_input = gp_text_input_new(app, &event_opts);
             path.placeholder = "texture file (png, jpg, tga...)";
             p.texture_input = gp_text_input_new(app, &path);
+
             Entity<Panel> panel = app.new_view<Panel>(std::move(p));
             ed->panel = panel.id;
             Panel *pn = app.get(panel);
+
+            gp_text_input_options ename { };
+            ename.owner = panel.id;
+            ename.placeholder = "Emitter name...";
+            ename.max_bytes = 64;
+            ename.font_size = 12;
+            ename.text = "Fountain";
+            ename.on_change = [](void *self, gp_ctx *cx, gp_entity input, void *)
+            {
+                Panel                 *pl = static_cast<Panel *>(self);
+                pp::ParticleSystemDef *d = pl->edited();
+                if (pl->selected < d->emitters.size())
+                {
+                    d->emitters[pl->selected].name = gp_text_input_text(cx->app, input);
+                    pl->changed(Ctx(cx));
+                }
+            };
+            pn->emitter_name_input = gp_text_input_new(app, &ename);
+
+            gp_text_input_options meta { };
+            meta.owner = panel.id;
+            meta.placeholder = "Display title...";
+            meta.max_bytes = 96;
+            meta.font_size = 12;
+            meta.on_change = [](void *self, gp_ctx *cx, gp_entity input, void *)
+            {
+                Panel *pl = static_cast<Panel *>(self);
+                pl->ed->def.title = gp_text_input_text(cx->app, input);
+                pl->changed(Ctx(cx));
+            };
+            pn->title_input = gp_text_input_new(app, &meta);
+            meta.placeholder = "Category (Combat, Nature, Magic...)";
+            meta.on_change = [](void *self, gp_ctx *cx, gp_entity input, void *)
+            {
+                Panel *pl = static_cast<Panel *>(self);
+                pl->ed->def.category = gp_text_input_text(cx->app, input);
+                pl->changed(Ctx(cx));
+            };
+            pn->category_input = gp_text_input_new(app, &meta);
+
+            gp_text_input_options num_opts { };
+            num_opts.owner = panel.id;
+            num_opts.max_bytes = 32;
+            num_opts.font_size = 12;
+            num_opts.padding_x = 4;
+            num_opts.padding_y = 2;
+            num_opts.on_submit = [](void *self, gp_ctx *cx, gp_entity, void *)
+            { static_cast<Panel *>(self)->commit_num_edit(Ctx(cx)); };
+            pn->num_input = gp_text_input_new(app, &num_opts);
             pn->fresh_history();
 
-            // undo anywhere but a text field, whose own ctrl-z binding (a deeper context) wins
+            // Key bindings: ctrl shortcuts work everywhere (TextInput wins its own ctrl-z);
+            // single-key shortcuts require "!TextInput" so typing in any text field stays intact.
             gp_bind_key(app, "ctrl-z", "ppedit::undo", nullptr);
             gp_bind_key(app, "ctrl-shift-z", "ppedit::redo", nullptr);
             gp_bind_key(app, "ctrl-y", "ppedit::redo", nullptr);
+            gp_bind_key(app, "ctrl-s", "ppedit::save", nullptr);
+            gp_bind_key(app, "ctrl-f", "ppedit::library", nullptr);
+            gp_bind_key(app, "space", "ppedit::toggle_play", "!TextInput");
+            gp_bind_key(app, "r", "ppedit::restart", "!TextInput");
+            gp_bind_key(app, ".", "ppedit::step", "!TextInput");
+            gp_bind_key(app, "1", "ppedit::cam1", "!TextInput");
+            gp_bind_key(app, "2", "ppedit::cam2", "!TextInput");
+            gp_bind_key(app, "3", "ppedit::cam3", "!TextInput");
+            gp_bind_key(app, "4", "ppedit::cam4", "!TextInput");
+            gp_bind_key(app, "5", "ppedit::cam2d", "!TextInput");
+            gp_bind_key(app, "c", "ppedit::reset_cam", "!TextInput");
+            gp_bind_key(app, "f", "ppedit::frame", "!TextInput");
+            gp_bind_key(app, "o", "ppedit::orbit", "!TextInput");
+            gp_bind_key(app, "h", "ppedit::clean", "!TextInput");
+            gp_bind_key(app, "escape", "ppedit::escape", nullptr);
+
             gp_on_global_action(
                 app, "ppedit::undo",
                 [](void *, gp_ctx *cx, void *data)
                 {
-                    Panel *p = static_cast<Panel *>(data);
-                    gp_ctx pc = gp_ctx_for(cx->app, p->ed->panel);
-                    p->undo(Ctx(&pc));
+                    Panel *pl = static_cast<Panel *>(data);
+                    gp_ctx pc = gp_ctx_for(cx->app, pl->ed->panel);
+                    pl->undo(Ctx(&pc));
                 },
                 pn);
             gp_on_global_action(
                 app, "ppedit::redo",
                 [](void *, gp_ctx *cx, void *data)
                 {
-                    Panel *p = static_cast<Panel *>(data);
-                    gp_ctx pc = gp_ctx_for(cx->app, p->ed->panel);
-                    p->redo(Ctx(&pc));
+                    Panel *pl = static_cast<Panel *>(data);
+                    gp_ctx pc = gp_ctx_for(cx->app, pl->ed->panel);
+                    pl->redo(Ctx(&pc));
                 },
                 pn);
+            gp_on_global_action(
+                app, "ppedit::save",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Panel *pl = static_cast<Panel *>(data);
+                    gp_ctx pc = gp_ctx_for(cx->app, pl->ed->panel);
+                    pl->save_current(Ctx(&pc));
+                },
+                pn);
+            gp_on_global_action(
+                app, "ppedit::library",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    gp_ctx  ec = gp_ctx_for(cx->app, e->self_id);
+                    e->toggle_library(Ctx(&ec));
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::toggle_play",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->toggle_play();
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::restart",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->restart_play();
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::step",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->step_once();
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::cam1",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->set_camera_preset(0);
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::cam2",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->set_camera_preset(1);
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::cam3",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->set_camera_preset(2);
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::cam4",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->set_camera_preset(3);
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::cam2d",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->flat = !e->flat;
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::reset_cam",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->reset_camera();
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::frame",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->frame_effect();
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::orbit",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->auto_orbit = !e->auto_orbit;
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::clean",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    e->clean_view = !e->clean_view;
+                    gp_ctx ec = gp_ctx_for(cx->app, e->self_id);
+                    gp_notify(&ec);
+                },
+                ed);
+            gp_on_global_action(
+                app, "ppedit::escape",
+                [](void *, gp_ctx *cx, void *data)
+                {
+                    Editor *e = static_cast<Editor *>(data);
+                    gp_ctx  pc = gp_ctx_for(cx->app, e->panel);
+                    gp_ctx  ec = gp_ctx_for(cx->app, e->self_id);
+                    Panel  *pl = static_cast<Panel *>(gp_entity_get(cx->app, e->panel));
+                    if (pl && pl->editing_num)
+                    {
+                        pl->cancel_num_edit(Ctx(&pc));
+                    }
+                    else if (pl && pl->picking)
+                    {
+                        pl->picking = nullptr;
+                        gp_notify(&pc);
+                    }
+                    else if (e->clean_view)
+                    {
+                        e->clean_view = false;
+                        gp_notify(&ec);
+                    }
+                    else if (e->browsing)
+                    {
+                        e->browsing = false;
+                        gp_notify(&ec);
+                    }
+                },
+                ed);
 
             gp_custom_fns fns { };
             fns.init = [](void *d, const gp_gpu *gpu) { static_cast<Editor *>(d)->init(gpu); };
             fns.destroy = [](void *d, const gp_gpu *) { static_cast<Editor *>(d)->destroy(); };
             fns.draw = [](void *d, const gp_custom_frame *f)
             { return static_cast<Editor *>(d)->draw(f); };
-            ed->custom = gp_custom_new(app, &fns, ed); // (an entity's state does not move)
+            ed->custom = gp_custom_new(app, &fns, ed);
 
             gp_window_options opts { };
             opts.title = "ppedit";
-            opts.width = 1280;
-            opts.height = 760;
-            opts.background = BASE;
+            opts.width = 1360;
+            opts.height = 820;
+            opts.background = BG;
             app.open_window(opts, view.id);
             gp_ctx c = gp_ctx_for(app, view.id);
             Ctx(&c).next_frame([](Editor &self, Ctx cx, double t) { self.tick(cx, t); });

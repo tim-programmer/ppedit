@@ -259,6 +259,10 @@ namespace
 
 std::unique_ptr<Affector> make_affector(const AffectorDef &def)
 {
+    if (!affector_enabled(def))
+    {
+        return nullptr;
+    }
     return std::visit(
         [](const auto &d) -> std::unique_ptr<Affector>
         {

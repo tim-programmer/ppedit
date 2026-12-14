@@ -198,7 +198,10 @@ void Emitter::apply(const EmitterDef &def)
     affectors_.clear();
     for (const AffectorDef &a : def_.affectors)
     {
-        affectors_.push_back(make_affector(a));
+        if (auto inst = make_affector(a))
+        {
+            affectors_.push_back(std::move(inst));
+        }
     }
 }
 
@@ -455,6 +458,13 @@ void Emitter::live(
 
 void Emitter::update(const Particle &parent, float dt, size_t *systems_left)
 {
+    if (!def_.enabled)
+    {
+        prev_position_ = parent.position;
+        prev_orientation_ = parent.orientation;
+        has_prev_ = true;
+        return;
+    }
     if (!has_prev_)
     {
         prev_position_ = parent.position;

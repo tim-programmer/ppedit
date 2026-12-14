@@ -67,7 +67,7 @@ target_include_directories(ppcapture SYSTEM PRIVATE ${gifh_SOURCE_DIR})
 target_link_libraries(ppcapture PUBLIC pprender PRIVATE PNG::PNG nlohmann_json::nlohmann_json)
 
 add_executable(ppedit src/editor/main.cpp src/editor/panel.cpp src/editor/mesh_import.cpp
-  src/editor/preview.cpp src/editor/settings.cpp)
+  src/editor/preview.cpp src/editor/settings.cpp src/editor/stage.cpp)
 # the browser lists the examples from here (a tool built where it is used)
 target_compile_definitions(ppedit PRIVATE PPEDIT_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/examples/effects")
 target_link_libraries(ppedit PRIVATE ppcapture gpuic::gpuic assimp nlohmann_json::nlohmann_json)

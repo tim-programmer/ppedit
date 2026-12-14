@@ -307,6 +307,10 @@ void Renderer::draw_level(
             if (k < s->emitters().size())
             {
                 const Emitter &e = s->emitters()[k];
+                if (!e.def().enabled || !e.visible())
+                {
+                    continue;
+                }
                 d = d ? d : &e.def();
                 gathered_.insert(gathered_.end(), e.particles().begin(), e.particles().end());
                 if (!e.trails().empty())
@@ -447,8 +451,8 @@ static void mul(float out[16], const float a[16], const float b[16])
     std::copy(r, r + 16, out);
 }
 
-// An orbit camera around a point above the emitter.
-Camera orbit_camera(float yaw, float pitch, float distance, float aspect)
+// An orbit camera around `target` (default: 150 above the emitter).
+Camera orbit_camera(float yaw, float pitch, float distance, float aspect, Vec3 target)
 {
     Camera c;
     float  n = 1, fa = 10000, k = 1 / std::tan(0.5f); // a 57 degree field of view
@@ -457,11 +461,16 @@ Camera orbit_camera(float yaw, float pitch, float distance, float aspect)
     float  cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
     float  rot_yaw[16] = { cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1 };
     float  rot_pitch[16] = { 1, 0, 0, 0, 0, cp, sp, 0, 0, -sp, cp, 0, 0, 0, -distance, 1 };
-    float  target[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -150, 0, 1 };
-    mul(c.view, rot_yaw, target);
+    float  shift[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -target.x, -target.y, -target.z, 1 };
+    mul(c.view, rot_yaw, shift);
     mul(c.view, rot_pitch, c.view);
     std::copy(proj, proj + 16, c.proj);
     return c;
+}
+
+Camera orbit_camera(float yaw, float pitch, float distance, float aspect)
+{
+    return orbit_camera(yaw, pitch, distance, aspect, { 0, 150, 0 });
 }
 
 // 2D (DESIGN.md, Cameras): orthographic, looking down -Z from z = +1000. A unit is `zoom` px; the

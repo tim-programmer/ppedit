@@ -247,6 +247,11 @@ GodotScene godot_scene(
         const EmitterDef        &e = def.emitters[i];
         std::string              label = "emitter " + std::to_string(i + 1);
         std::vector<std::string> left; // what this one leaves out
+        if (!e.enabled)
+        {
+            report.push_back(label + ": disabled: left out");
+            continue;
+        }
         if (!e.child_system.empty())
         {
             report.push_back(label + ": emits child systems: not carried, left out");
@@ -396,6 +401,10 @@ GodotScene godot_scene(
         const Ramp<float> *size_ramp = nullptr;
         for (const AffectorDef &a : e.affectors)
         {
+            if (!affector_enabled(a))
+            {
+                continue;
+            }
             if (auto *g = std::get_if<Gravity>(&a))
             {
                 gravity += g->acceleration;

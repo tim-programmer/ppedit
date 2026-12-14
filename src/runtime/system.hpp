@@ -33,12 +33,14 @@ struct Link
 
 struct ParticleSystemDef
 {
-    std::vector<EmitterDef> emitters;
-    std::vector<Link>       links;        // (a root effect's only)
-    float                   duration = 5; // seconds; then it finishes, or starts again if `loop`
-    bool                    loop = false;
-    float                   prerun = 0; // seconds run before it is first shown (a root only)
-    uint32_t                seed = 1;
+    std::string              title, description, category, scale; // optional catalog metadata
+    std::vector<std::string> tags;
+    std::vector<EmitterDef>  emitters;
+    std::vector<Link>        links;        // (a root effect's only)
+    float                    duration = 5; // seconds; then it finishes, or starts again if `loop`
+    bool                     loop = false;
+    float                    prerun = 0; // seconds run before it is first shown (a root only)
+    uint32_t                 seed = 1;
     size_t max_systems = 1000; // live child systems under it, all told (a root only)
     bool   flat = false;       // a 2D effect: every particle keeps z = 0, children too
     // Seconds a fixed update: smaller is smoother and costs more (1/240 to 1/10). A root's: its
@@ -94,6 +96,8 @@ public:
     // Locked: starting again (stop, run; a loop is not a start) replays the same particles.
     // Unlocked (the default): each start goes on from where the random numbers were.
     void set_seed_lock(bool on) { seed_lock_ = on; }
+    // Runtime-only visibility toggle for one emitter (editor solo preview; does not alter def).
+    void set_emitter_visible(size_t index, bool on);
 
     State                    state() const { return state_; }
     float                    time() const { return time_; } // on the timeline, from 0 to duration

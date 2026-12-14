@@ -85,6 +85,8 @@ struct Trail
 
 struct EmitterDef
 {
+    std::string        name;           // optional label for editors and timelines
+    bool               enabled = true; // false: skipped during simulation and drawing
     Shape              shape = Shape::Point;
     Vec3               offset;      // the shape's centre, in the parent's frame
     float              inherit = 1; // of the parent's velocity a new particle takes: 0 for a trail
@@ -153,8 +155,10 @@ public:
     void update(const Particle &parent, float dt, size_t *systems_left = nullptr);
 
     void set_emitting(bool on) { emitting_ = on; } // off: no new spawns, live particles go on
-    void set_flat(bool on) { flat_ = on; }         // 2D: in the XY plane, z held at 0
-    void apply(const EmitterDef &def);             // new settings; the live particles go on
+    void set_visible(bool on) { visible_ = on; }   // runtime-only solo/visibility filter
+    bool visible() const { return visible_; }
+    void set_flat(bool on) { flat_ = on; } // 2D: in the XY plane, z held at 0
+    void apply(const EmitterDef &def);     // new settings; the live particles go on
     // The parent jumped there (a teleport): local particles go with it, nothing spawns between.
     void jumped(const Particle &parent);
     // reseed: back to its own seed, so it replays exactly (a seek, or a locked seed)
@@ -191,6 +195,7 @@ private:
     std::vector<float>                     mesh_area_; // running total of the triangles' areas
     std::vector<std::unique_ptr<Affector>> affectors_;
     bool                                   emitting_ = true;
+    bool                                   visible_ = true;
     bool                                   flat_ = false;
     int                                    frames_ = 1; // in the texture atlas
     float                                  time_ = 0;   // on the system's timeline

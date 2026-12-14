@@ -148,89 +148,104 @@ void get(const json &o, const char *key, E &out, const Name<E> (&names)[N])
 
 json affector_to_json(const AffectorDef &a)
 {
+    json j;
     if (auto g = std::get_if<Gravity>(&a))
     {
-        return { { "type", "gravity" }, { "acceleration", g->acceleration } };
+        j = { { "type", "gravity" }, { "acceleration", g->acceleration } };
     }
-    if (auto d = std::get_if<Drag>(&a))
+    else if (auto d = std::get_if<Drag>(&a))
     {
-        return { { "type", "drag" }, { "amount", d->amount } };
+        j = { { "type", "drag" }, { "amount", d->amount } };
     }
-    if (auto c = std::get_if<ColorRamp>(&a))
+    else if (auto c = std::get_if<ColorRamp>(&a))
     {
-        return { { "type", "color_ramp" }, { "ramp", c->ramp } };
+        j = { { "type", "color_ramp" }, { "ramp", c->ramp } };
     }
-    if (auto s = std::get_if<SizeRamp>(&a))
+    else if (auto s = std::get_if<SizeRamp>(&a))
     {
-        return { { "type", "size_ramp" }, { "ramp", s->ramp } };
+        j = { { "type", "size_ramp" }, { "ramp", s->ramp } };
     }
-    if (auto w = std::get_if<Wind>(&a))
+    else if (auto w = std::get_if<Wind>(&a))
     {
-        return { { "type", "wind" }, { "velocity", w->velocity }, { "strength", w->strength } };
+        j = { { "type", "wind" }, { "velocity", w->velocity }, { "strength", w->strength } };
     }
-    if (auto t = std::get_if<Turbulence>(&a))
+    else if (auto t = std::get_if<Turbulence>(&a))
     {
-        return { { "type", "turbulence" }, { "strength", t->strength },
+        j = { { "type", "turbulence" }, { "strength", t->strength },
             { "frequency", t->frequency } };
     }
-    if (auto r = std::get_if<SpinRamp>(&a))
+    else if (auto r = std::get_if<SpinRamp>(&a))
     {
-        return { { "type", "spin_ramp" }, { "ramp", r->ramp } };
+        j = { { "type", "spin_ramp" }, { "ramp", r->ramp } };
     }
-    if (auto r = std::get_if<SizeBySpeed>(&a))
+    else if (auto r = std::get_if<SizeBySpeed>(&a))
     {
-        return { { "type", "size_by_speed" }, { "ramp", r->ramp } };
+        j = { { "type", "size_by_speed" }, { "ramp", r->ramp } };
     }
-    if (auto r = std::get_if<ColorBySpeed>(&a))
+    else if (auto r = std::get_if<ColorBySpeed>(&a))
     {
-        return { { "type", "color_by_speed" }, { "ramp", r->ramp } };
+        j = { { "type", "color_by_speed" }, { "ramp", r->ramp } };
     }
-    if (auto l = std::get_if<LimitSpeed>(&a))
+    else if (auto l = std::get_if<LimitSpeed>(&a))
     {
-        return { { "type", "limit_speed" }, { "max", l->max } };
+        j = { { "type", "limit_speed" }, { "max", l->max } };
     }
-    if (auto c = std::get_if<Collide>(&a))
+    else if (auto c = std::get_if<Collide>(&a))
     {
-        return { { "type", "collide" }, { "point", c->point }, { "normal", c->normal },
+        j = { { "type", "collide" }, { "point", c->point }, { "normal", c->normal },
             { "bounce", c->bounce }, { "friction", c->friction }, { "kill", c->kill } };
     }
-    if (auto at = std::get_if<Attractor>(&a))
+    else if (auto at = std::get_if<Attractor>(&a))
     {
-        return { { "type", "attractor" }, { "point", at->point }, { "strength", at->strength },
+        j = { { "type", "attractor" }, { "point", at->point }, { "strength", at->strength },
             { "min_distance", at->min_distance } };
     }
-    const Flocking &f = std::get<Flocking>(a);
-    return { { "type", "flocking" }, { "radius", f.radius }, { "separation", f.separation },
-        { "alignment", f.alignment }, { "cohesion", f.cohesion },
-        { "max_neighbours", f.max_neighbours } };
+    else
+    {
+        const Flocking &f = std::get<Flocking>(a);
+        j = { { "type", "flocking" }, { "radius", f.radius }, { "separation", f.separation },
+            { "alignment", f.alignment }, { "cohesion", f.cohesion },
+            { "max_neighbours", f.max_neighbours } };
+    }
+    if (!affector_enabled(a))
+    {
+        j["enabled"] = false;
+    }
+    return j;
 }
 
 AffectorDef affector_from_json(const json &j)
 {
     std::string type;
     get(j, "type", type);
+    bool enabled = true;
+    get(j, "enabled", enabled);
     if (type == "gravity")
     {
         Gravity g;
         get(j, "acceleration", g.acceleration);
+        g.enabled = enabled;
         return g;
     }
     if (type == "drag")
     {
         Drag d;
         get(j, "amount", d.amount);
+        d.enabled = enabled;
         return d;
     }
     if (type == "color_ramp")
     {
         ColorRamp c;
         get(j, "ramp", c.ramp);
+        c.enabled = enabled;
         return c;
     }
     if (type == "size_ramp")
     {
         SizeRamp s;
         get(j, "ramp", s.ramp);
+        s.enabled = enabled;
         return s;
     }
     if (type == "wind")
@@ -238,6 +253,7 @@ AffectorDef affector_from_json(const json &j)
         Wind w;
         get(j, "velocity", w.velocity);
         get(j, "strength", w.strength);
+        w.enabled = enabled;
         return w;
     }
     if (type == "turbulence")
@@ -245,6 +261,7 @@ AffectorDef affector_from_json(const json &j)
         Turbulence t;
         get(j, "strength", t.strength);
         get(j, "frequency", t.frequency);
+        t.enabled = enabled;
         return t;
     }
     if (type == "attractor")
@@ -253,30 +270,35 @@ AffectorDef affector_from_json(const json &j)
         get(j, "point", a.point);
         get(j, "strength", a.strength);
         get(j, "min_distance", a.min_distance);
+        a.enabled = enabled;
         return a;
     }
     if (type == "spin_ramp")
     {
         SpinRamp r;
         get(j, "ramp", r.ramp);
+        r.enabled = enabled;
         return r;
     }
     if (type == "size_by_speed")
     {
         SizeBySpeed r;
         get(j, "ramp", r.ramp);
+        r.enabled = enabled;
         return r;
     }
     if (type == "color_by_speed")
     {
         ColorBySpeed r;
         get(j, "ramp", r.ramp);
+        r.enabled = enabled;
         return r;
     }
     if (type == "limit_speed")
     {
         LimitSpeed l;
         get(j, "max", l.max);
+        l.enabled = enabled;
         return l;
     }
     if (type == "collide")
@@ -287,6 +309,7 @@ AffectorDef affector_from_json(const json &j)
         get(j, "bounce", c.bounce);
         get(j, "friction", c.friction);
         get(j, "kill", c.kill);
+        c.enabled = enabled;
         return c;
     }
     if (type == "flocking")
@@ -297,6 +320,7 @@ AffectorDef affector_from_json(const json &j)
         get(j, "alignment", f.alignment);
         get(j, "cohesion", f.cohesion);
         get(j, "max_neighbours", f.max_neighbours);
+        f.enabled = enabled;
         return f;
     }
     throw std::runtime_error("unknown affector type \"" + type + "\"");
@@ -348,6 +372,14 @@ json emitter_to_json(const EmitterDef &e)
         { "blend", name_of(e.blend, blends) },
         { "facing", name_of(e.facing, facings) },
     };
+    if (!e.name.empty())
+    {
+        j["name"] = e.name;
+    }
+    if (!e.enabled)
+    {
+        j["enabled"] = false;
+    }
     if (e.trail.length)
     {
         j["trail"] = { { "length", e.trail.length }, { "width", e.trail.width },
@@ -368,6 +400,8 @@ json emitter_to_json(const EmitterDef &e)
 EmitterDef emitter_from_json(const json &j, int depth)
 {
     EmitterDef e;
+    get(j, "name", e.name);
+    get(j, "enabled", e.enabled);
     get(j, "shape", e.shape, shapes);
     get(j, "offset", e.offset);
     get(j, "inherit", e.inherit);
@@ -522,7 +556,7 @@ json system_to_json(const ParticleSystemDef &def)
     {
         links.push_back(link_to_json(l));
     }
-    return {
+    json j = {
         { "duration", def.duration },
         { "loop", def.loop },
         { "prerun", def.prerun },
@@ -533,6 +567,27 @@ json system_to_json(const ParticleSystemDef &def)
         { "emitters", emitters },
         { "links", links },
     };
+    if (!def.title.empty())
+    {
+        j["title"] = def.title;
+    }
+    if (!def.description.empty())
+    {
+        j["description"] = def.description;
+    }
+    if (!def.category.empty())
+    {
+        j["category"] = def.category;
+    }
+    if (!def.scale.empty())
+    {
+        j["scale"] = def.scale;
+    }
+    if (!def.tags.empty())
+    {
+        j["tags"] = def.tags;
+    }
+    return j;
 }
 
 ParticleSystemDef system_from_json(const json &j, int depth)
@@ -542,6 +597,25 @@ ParticleSystemDef system_from_json(const json &j, int depth)
         throw std::runtime_error("a definition is a JSON object");
     }
     ParticleSystemDef def;
+    get(j, "title", def.title);
+    get(j, "description", def.description);
+    get(j, "category", def.category);
+    get(j, "scale", def.scale);
+    if (j.contains("tags"))
+    {
+        if (!j["tags"].is_array())
+        {
+            throw std::runtime_error("tags: must be an array");
+        }
+        for (size_t i = 0; i < j["tags"].size(); i++)
+        {
+            if (!j["tags"][i].is_string())
+            {
+                throw std::runtime_error("tags[" + std::to_string(i) + "]: must be a string");
+            }
+            def.tags.push_back(j["tags"][i].get<std::string>());
+        }
+    }
     get(j, "duration", def.duration);
     get(j, "loop", def.loop);
     get(j, "prerun", def.prerun);

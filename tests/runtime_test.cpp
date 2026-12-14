@@ -1889,8 +1889,85 @@ static void test_seek_and_seed(const std::string &dir)
     CHECK(stopped.find("a") && stopped.find("a")->state() == pp::ParticleSystem::State::Paused);
 }
 
+static void test_phase1_metadata_and_toggles()
+{
+    // Emitter name/enabled, affector enabled, runtime visibility, and system metadata round-trip.
+    pp::ParticleSystemDef def;
+    def.title = "Campfire";
+    def.description = "Warm crackling fire";
+    def.category = "Nature";
+    def.scale = "M";
+    def.tags = { "fire", "loop" };
+    def.duration = 4;
+
+    pp::EmitterDef e1;
+    e1.name = "Flames";
+    e1.rate = 50;
+    e1.life = { 1, 1 };
+    pp::Gravity g { { 0, -100, 0 }, false }; // disabled gravity should not pull particles down
+    e1.affectors = { g };
+
+    pp::EmitterDef e2;
+    e2.name = "Muted";
+    e2.enabled = false;
+    e2.rate = 100;
+    e2.life = { 1, 1 };
+    def.emitters = { e1, e2 };
+
+    std::string           json_text = pp::to_json(def);
+    pp::ParticleSystemDef loaded;
+    std::string           error;
+    CHECK(pp::from_json(json_text, loaded, error));
+    CHECK(loaded.title == "Campfire" && loaded.description == "Warm crackling fire"
+        && loaded.category == "Nature" && loaded.scale == "M" && loaded.tags.size() == 2
+        && loaded.tags[0] == "fire");
+    CHECK(loaded.emitters.size() == 2 && loaded.emitters[0].name == "Flames"
+        && loaded.emitters[0].enabled && !loaded.emitters[1].enabled);
+    CHECK(!pp::affector_enabled(loaded.emitters[0].affectors[0]));
+
+    // Default values are omitted from JSON to keep files compact and backward-compatible.
+    pp::ParticleSystemDef plain = one_emitter(10, 1, 5);
+    std::string           plain_json = pp::to_json(plain);
+    CHECK(plain_json.find("\"title\"") == std::string::npos);
+    CHECK(plain_json.find("\"enabled\"") == std::string::npos);
+    CHECK(plain_json.find("\"name\"") == std::string::npos);
+
+    // Simulation: disabled emitter spawns nothing; disabled gravity does not accelerate.
+    pp::ParticleSystem s(loaded);
+    run(s, 0.5f);
+    CHECK(s.emitters()[0].particles().size() > 0);
+    CHECK(s.emitters()[1].particles().empty());
+    for (const pp::Particle &p : s.emitters()[0].particles())
+    {
+        CHECK(p.velocity.y >= 0.99f); // default +Y speed 1, no downward gravity
+    }
+
+    // Runtime-only visibility filter (solo).
+    s.set_emitter_visible(0, false);
+    CHECK(!s.emitters()[0].visible() && s.emitters()[1].visible());
+    s.set_emitter_visible(999, false); // out-of-range index is a safe no-op
+
+    // Edge inputs (CLAUDE.md): negative, zero, huge, deeply nested for new JSON fields.
+    pp::ParticleSystemDef bad;
+    CHECK(!pp::from_json(R"({"tags": [-1]})", bad, error)); // negative / non-string tag
+    CHECK(!pp::from_json(R"({"tags": 0})", bad, error));    // zero / non-array tags
+    CHECK(!pp::from_json(R"({"emitters":[{"enabled": 1e9}]})", bad, error)); // huge non-bool
+    std::string deep = R"({"emitters":[{"name":"n","child_system":)";
+    for (int i = 0; i < 20; i++)
+    {
+        deep += R"({"emitters":[{"name":"n","child_system":)";
+    }
+    deep += "{}";
+    for (int i = 0; i < 21; i++)
+    {
+        deep += "}]}";
+    }
+    CHECK(!pp::from_json(deep, bad, error)); // deeply nested rejected cleanly
+}
+
 int main(int argc, char **argv)
 {
+    test_phase1_metadata_and_toggles();
     test_seek_and_seed(argc > 1 ? argv[1] : ".");
     test_chains(argc > 1 ? argv[1] : ".");
     if (argc > 2)

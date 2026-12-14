@@ -1,5 +1,5 @@
-// The editor's state, shared by its views: the root (toolbar and viewport, main.cpp) and the
-// definition panel (panel.cpp).
+// The editor's state, shared by its views: the root (header, viewport, timeline in main.cpp) and
+// the definition inspector panel (panel.cpp).
 #pragma once
 
 #include "effect.hpp"
@@ -7,12 +7,14 @@
 #include "preview.hpp"
 #include "renderer.hpp"
 #include "settings.hpp"
+#include "stage.hpp"
 #include "system.hpp"
 
 #include <gpuic/gpuic.hpp>
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -24,6 +26,7 @@ struct Editor
     pp::Library                 library; // it, and every effect it links to (DESIGN.md, Chains)
     std::string                 key = "(unsaved)"; // its key in the library
     std::unique_ptr<pp::Effect> effect;            // the chain, running from it
+    gp_entity                   self_id { };
     gp_entity                   panel { };
 
     void restart();             // the chain again from the opened effect: after a load, a rebuild
@@ -31,15 +34,38 @@ struct Editor
     std::map<std::string, Preview> previews; // the linked effects' preview settings, by key
     const Preview                 &preview_of(const std::string &effect_key);
 
+    // Editor-only solo emitter index on the root system (-1: none soloed).
+    int  solo_emitter = -1;
+    void apply_visibility();
+
     // the viewport: GL objects made in init, freed in destroy
     gp_custom                     custom { };
     std::unique_ptr<pp::Renderer> renderer;
+    std::unique_ptr<Stage>        stage;
     pp::gl::Functions             gl;
     unsigned                      tex = 0, depth = 0, fbo = 0;
     int                           tw = 0, th = 0;
     float                         yaw = 0.5f, pitch = 0.35f, distance = 650; // 3D: orbit
+    pp::Vec3                      cam_target { 0, 150, 0 };
     bool                          flat = false; // 2D: orthographic, looking down -Z
     float                         pan_x = 0, pan_y = 0, zoom = 1; // 2D: units, px a unit
+    int                           drag_button = 0;
+
+    // Viewport presentation toggles (Phase 1: stage context ON by default).
+    bool            show_grid = true;
+    bool            show_mesh = true;
+    bool            show_gizmos = true;
+    bool            auto_orbit = false;
+    bool            clean_view = false;
+    Stage::Backdrop backdrop = Stage::Backdrop::Studio;
+    float           play_speed = 1.f;
+
+    void reset_camera();
+    void set_camera_preset(int preset); // 0 persp, 1 front, 2 side, 3 top
+    void frame_effect();
+    void toggle_play();
+    void restart_play();
+    void step_once();
 
     Preview preview;          // how the editor moves the effect, as a game would
     double  motion_time = 0;  // seconds into the motion
@@ -55,6 +81,7 @@ struct Editor
     double      last_time = 0, start = 0;
     float       fps = 0; // frames a second, smoothed
     bool        logged = false;
+    bool        probed = false;
     std::string error; // why the viewport cannot draw
 
     std::string effects_folder; // Documents/ppedit: where a relative effect path saves and loads
@@ -79,11 +106,14 @@ struct Editor
     }
 
     // The timeline under the viewport (step 19): a row for each emitter of the opened effect
-    // and each of its links, with spans in seconds (a burst is a span of 0).
+    // and each of its links, with emission spans and particle lifetime tail.
     struct Row
     {
         std::string                          label;
         std::vector<std::pair<float, float>> spans;
+        float                                tail_end = 0;
+        bool                                 disabled = false;
+        std::string                          link_path; // non-empty for link rows
     };
     std::vector<Row> timeline(float &length) const;   // and the seconds it shows, from 0
     std::vector<std::pair<std::string, float>> fired; // events triggered since it began, and when
@@ -126,6 +156,7 @@ struct Editor
     void                list_effects(); // the folders again, with the thumbnails cached up to date
     void make_thumbnail(const gp_custom_frame *f); // the next missing one (GL is current)
     void open_listed(size_t i);
+    void toggle_library(gpuic::Ctx cx);
 
     void           init(const gp_gpu *gpu);
     void           destroy();
@@ -134,7 +165,10 @@ struct Editor
     void           tick(gpuic::Ctx cx, double time);
 };
 
-// The definition, as rows of fields; built again only when something in it changes.
+// The default starter effect (orange fountain fading to purple), shared by startup and New.
+pp::ParticleSystemDef default_system();
+
+// The definition, as compact inspector rows; built again only when something in it changes.
 struct Panel
 {
     Editor *ed = nullptr;
@@ -158,15 +192,30 @@ struct Panel
     gp_scroll scroll { };
     void      select_emitter(gpuic::Ctx cx, size_t index);
     void      to_top(gpuic::Ctx cx);
+    void      sync_inputs(gpuic::Ctx cx); // sync name / metadata inputs with current selection
     void      file_rows(std::vector<gpuic::Element> &rows);
     void      preview_rows(std::vector<gpuic::Element> &rows);
     void      export_rows(std::vector<gpuic::Element> &rows);
     void      system_rows(std::vector<gpuic::Element> &rows, pp::ParticleSystemDef &def);
-    void      emitters(std::vector<gpuic::Element> &rows, pp::ParticleSystemDef &def);
-    gp_entity file_input { };    // the file path's text input
-    gp_entity mesh_input { };    // the mesh file's
-    gp_entity texture_input { }; // a texture's, for the emitter shown
-    gp_entity event_input { };   // an event name, for a link
+    void      emitters(std::vector<gpuic::Element> &header, pp::ParticleSystemDef &def);
+    gp_entity file_input { };         // the file path's text input
+    gp_entity mesh_input { };         // the mesh file's
+    gp_entity texture_input { };      // a texture's, for the emitter shown
+    gp_entity event_input { };        // an event name, for a link
+    gp_entity emitter_name_input { }; // the selected emitter's name
+    gp_entity title_input { };        // system metadata: title
+    gp_entity category_input { };     // system metadata: category
+    gp_entity num_input { };          // shared inline numeric text input (click any number to type)
+
+    // Active inline numeric edit: points at the field being typed into, guarded by generation.
+    void                      *editing_num = nullptr;
+    uint64_t                   editing_generation = 0;
+    std::function<void(float)> editing_apply;
+    void begin_num_edit(gpuic::Ctx cx, void *ptr, float current, bool integral,
+        std::function<void(float)> apply_fn);
+    void commit_num_edit(gpuic::Ctx cx);
+    void cancel_num_edit(gpuic::Ctx cx);
+
     // From the root down to the system edited: an emitter's child system, or its on_death one.
     struct Down
     {
@@ -183,16 +232,17 @@ struct Panel
     std::vector<pp::ParticleSystemDef> undo_steps, redo_steps;
     std::string                        committed; // (as JSON)
     std::string                        saved, pending_file;
+    bool                               pending_new = false;
     Preview                            saved_preview;
     bool     modified() const { return committed != saved || ed->preview != saved_preview; }
     bool     scrubbing = false, scrub_stepped = false;
     gp_point drag_from { }; // a ramp stop's drag: where it began
     float    drag_at = 0, drag_value = 0;
-    // Bumped whenever the definition is replaced (undo, redo, load). A pressed element keeps its
-    // handlers until release, and they point into the definition: a drag built in an older
+    // Bumped whenever the definition is replaced (undo, redo, load, new). A pressed element keeps
+    // its handlers until release, and they point into the definition: a drag built in an older
     // generation must stop writing.
-    uint64_t generation = 0;
-    uint64_t drag_generation = 0; // the generation a drag began in
+    uint64_t generation = 1;
+    uint64_t drag_generation = 0; // the generation a drag began in (0: inactive)
     bool     drag_moved = false;  // (a press that moved is no click)
     uint64_t edits = 0; // changes made through the panel: a delayed action checks none came between
 
@@ -218,9 +268,14 @@ struct Panel
     void                   changed(gpuic::Ctx cx); // the definition changed: apply it, show it
     void                   apply(gpuic::Ctx cx);   // ... without making it a step (undo, redo)
     pp::ParticleSystemDef *edited();               // the system `path` leads to
+    const pp::EmitterDef  *selected_root_emitter() const;
 
-    // What the File section and the texture row do, typed or from a dialog. `at` and `index` find
+    // What the File section and top bar do, typed or from a dialog. `at` and `index` find
     // the emitter again: a dialog may answer after the definition changed (nothing, if it is gone).
+    void new_effect(gpuic::Ctx cx, bool discard = false);
+    void open_dialog(gpuic::Ctx cx);
+    void save_current(gpuic::Ctx cx);
+    void save_as_dialog(gpuic::Ctx cx);
     void save_effect(gpuic::Ctx cx, const std::string &file);
     void show_file(gpuic::Ctx cx, const std::filesystem::path &p); // in the file name box
     void load_effect(gpuic::Ctx cx, const std::string &file, bool discard = false);
