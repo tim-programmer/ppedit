@@ -1,6 +1,6 @@
 // ppedit-mcp: the MCP server on stdin and stdout (a JSON-RPC message a line). Previews render on a
 // hidden window's GL 3.3 context, made the first time one is asked for.
-#include "capture.hpp"
+#include "contact.hpp"
 #include "library.hpp"
 #include "server.hpp"
 
@@ -8,9 +8,11 @@
 #include <png.h>
 
 #include <cstdio>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 
 namespace
@@ -104,39 +106,58 @@ struct Gl
 int main()
 {
     Gl   gl;
-    auto preview = [&gl](const std::string &path, float seconds, int size,
-                       std::vector<uint8_t> &png, std::string &error)
+    auto preview
+        = [&gl](const ppmcp::PreviewRequest &req, ppmcp::PreviewOutput &out, std::string &error)
     {
         if (!gl.open(error))
         {
             return false;
         }
         pp::Library lib;
-        if (!lib.load(path, error))
+        if (!lib.load(req.path, error))
         {
             return false;
         }
-        std::string                  key = pp::Library::key(path);
-        const pp::ParticleSystemDef &d = *lib.find(key);
-        pp::CaptureSettings          s;
-        s.width = s.height = static_cast<uint32_t>(size);
-        s.seconds = 1 / s.fps; // (one frame)
-        s.start = seconds;
-        s.transparent = false;
-        float        px = static_cast<float>(size);
-        pp::Camera   cam = d.flat ? pp::flat_camera(0, 0, px / 700, px, px)
-                                  : pp::orbit_camera(0.5f, 0.35f, 650, 1);
-        pp::Captured c;
-        for (const auto &[path, name] :
-            gl.textures) // (a file may have changed since: loaded again)
+        std::string key = pp::Library::key(req.path);
+        for (const auto &[p, name] : gl.textures) // (a file may have changed since: reload)
         {
             gl.f.DeleteTextures(1, &name);
         }
         gl.textures.clear();
-        return pp::capture(
-                   *gl.renderer, get_proc, lib, key, cam, s,
-                   [&gl](const pp::EmitterDef &e) { return gl.texture(e); }, { }, c, error)
-            && pp::encode_png(c.images[0], s.width, s.height, png, error);
+
+        pp::ContactRequest cr;
+        cr.times = req.times;
+        cr.yaws_deg = req.yaws_deg;
+        cr.pitch_deg = req.pitch_deg;
+        cr.tile_size = static_cast<uint32_t>(req.size);
+        cr.bloom = req.bloom;
+        cr.auto_frame = req.auto_frame;
+
+        pp::ContactResult res;
+        if (!pp::render_contact_sheet(
+                *gl.renderer, get_proc, lib, key, cr,
+                [&gl](const pp::EmitterDef &e) { return gl.texture(e); }, { }, { }, res, error)
+            || !pp::encode_png(res.sheet_rgba, res.sheet_w, res.sheet_h, out.png, error))
+        {
+            return false;
+        }
+        std::ostringstream d;
+        d << std::fixed << std::setprecision(1) << "tiles=" << res.tiles.size() << " ("
+          << res.sheet_w << "x" << res.sheet_h
+          << " px) peak_particles=" << res.bounds.peak_particles
+          << " coverage=" << (res.mean_stats.coverage * 100.f)
+          << "% max_edge_clip=" << (res.max_edge_coverage * 100.f)
+          << "% peak_luma=" << std::setprecision(2) << res.mean_stats.peak_luma;
+        if (res.mean_stats.coverage < 0.005f)
+        {
+            d << " [WARNING: nearly blank frame]";
+        }
+        if (res.max_edge_coverage > 0.25f)
+        {
+            d << " [WARNING: particles clipped at frame edges]";
+        }
+        out.diagnostics = d.str();
+        return true;
     };
     ppmcp::Server server(preview);
     std::string   line;

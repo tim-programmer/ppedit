@@ -1,9 +1,10 @@
-// ppedit-mcp (DESIGN.md, step 24): tools for coding agents to create, edit, check and preview
-// effects, over the Model Context Protocol (JSON-RPC 2.0, a message a line on stdin and stdout).
+// ppedit-mcp (DESIGN.md, step 24): tools for coding agents to create, edit, patch, check and
+// preview effects, over the Model Context Protocol (JSON-RPC 2.0, a message a line on stdin/out).
 #pragma once
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -13,10 +14,26 @@ namespace ppmcp
 
 using json = nlohmann::json;
 
-// Renders one frame of an effect `seconds` in, `size` px square, as PNG bytes; false, saying why,
-// when it cannot (no display for a GL context). Given by main, which owns the window.
-using PreviewFn = std::function<bool(const std::string &path, float seconds, int size,
-    std::vector<uint8_t> &png, std::string &error)>;
+struct PreviewRequest
+{
+    std::string        path;
+    std::vector<float> times = { 1.0f };
+    std::vector<float> yaws_deg = { 28.65f };
+    float              pitch_deg = 20.0f;
+    int                size = 256;
+    bool               bloom = true;
+    bool               auto_frame = true;
+};
+
+struct PreviewOutput
+{
+    std::vector<uint8_t> png;
+    std::string          diagnostics; // optional text summary (coverage, edge clipping, bounds)
+};
+
+// Renders a single frame or labeled multi-time/multi-angle contact sheet as PNG bytes.
+using PreviewFn
+    = std::function<bool(const PreviewRequest &req, PreviewOutput &out, std::string &error)>;
 
 class Server
 {

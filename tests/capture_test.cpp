@@ -1,6 +1,7 @@
 // Capture and export (DESIGN.md, step 20), on a hidden window's GL 3.3 context. Without a display
 // it reports itself skipped (77).
 #include "capture.hpp"
+#include "contact.hpp"
 #include "godot_scene.hpp"
 #include "io.hpp"
 
@@ -464,6 +465,41 @@ int main(int argc, char **argv)
             CHECK(lit_pixels(f_star.images[0]) > 20 && lit_pixels(f_ring.images[0]) > 20
                 && lit_pixels(f_hybrid.images[0]) > 20);
             CHECK(f_star.images[0] != f_ring.images[0]);
+        }
+
+        // Phase 3: auto-framed multi-time x multi-angle contact sheets & image diagnostics.
+        {
+            pp::ContactRequest req;
+            req.times = { 0.3f, 0.7f };
+            req.yaws_deg = { 0.f, 90.f };
+            req.tile_size = 96;
+            req.bloom = true;
+            req.auto_frame = true;
+            pp::ContactResult res;
+            CHECK(pp::render_contact_sheet(
+                renderer, get_proc, library, "loop", req, { }, { }, { }, res, error));
+            CHECK(res.tiles.size() == 4);
+            CHECK(res.sheet_w > 96 * 2 && res.sheet_h > 96 * 2);
+            CHECK(res.bounds.valid && res.bounds.peak_particles > 0);
+            CHECK(res.mean_stats.coverage > 0.01f && res.mean_stats.peak_luma > 0.2f);
+            CHECK(pp::write_png(res.sheet_rgba, res.sheet_w, res.sheet_h,
+                out + "/capture_test_contact.png", error));
+
+            // Edge inputs: invalid tile size, negative/huge time, too many tiles.
+            pp::ContactRequest bad_req = req;
+            bad_req.tile_size = 0;
+            CHECK(!pp::render_contact_sheet(
+                renderer, get_proc, library, "loop", bad_req, { }, { }, { }, res, error));
+            bad_req = req;
+            bad_req.times = { -1.f };
+            CHECK(!pp::render_contact_sheet(
+                renderer, get_proc, library, "loop", bad_req, { }, { }, { }, res, error));
+            bad_req.times = { 999.f };
+            CHECK(!pp::render_contact_sheet(
+                renderer, get_proc, library, "loop", bad_req, { }, { }, { }, res, error));
+            bad_req.times.assign(70, 0.5f);
+            CHECK(!pp::render_contact_sheet(
+                renderer, get_proc, library, "loop", bad_req, { }, { }, { }, res, error));
         }
     }
     SDL_GL_DestroyContext(context);

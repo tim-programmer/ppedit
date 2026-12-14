@@ -1,6 +1,7 @@
 // ppedit: the particle editor. Top header bar, stage viewport with 3D grid/mesh/gizmos, unified
 // transport + interactive timeline, and the definition inspector panel (panel.cpp).
 #include "editor.hpp"
+#include "contact.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <set>
 
 using namespace gpuic;
 
@@ -71,6 +73,42 @@ void Editor::apply_visibility()
     for (size_t i = 0; i < s->emitters().size(); i++)
     {
         s->set_emitter_visible(i, solo_emitter < 0 || static_cast<int>(i) == solo_emitter);
+    }
+}
+
+void Editor::pin_snapshot()
+{
+    pinned_def = def;
+    has_pin = true;
+    showing_pin = false;
+}
+
+void Editor::toggle_compare()
+{
+    if (!has_pin)
+    {
+        return;
+    }
+    showing_pin = !showing_pin;
+    float t = play_time;
+    library.put(key, showing_pin ? pinned_def : def);
+    seek(t);
+}
+
+void Editor::unpin_snapshot()
+{
+    if (!has_pin)
+    {
+        return;
+    }
+    bool was_showing = showing_pin;
+    has_pin = false;
+    showing_pin = false;
+    if (was_showing)
+    {
+        float t = play_time;
+        library.put(key, def);
+        seek(t);
     }
 }
 
@@ -631,6 +669,7 @@ void Editor::list_effects()
         }
     }
     listed.clear();
+    std::set<std::string> cat_set;
     for (const auto &[folder, example] :
         { std::pair<std::string, bool> { PPEDIT_EXAMPLES, true }, { effects_folder, false } })
     {
@@ -646,16 +685,30 @@ void Editor::list_effects()
         std::sort(files.begin(), files.end());
         for (const fs::path &f : files)
         {
-            Listed             l { f.string(), f.stem().string(), example };
+            Listed l;
+            l.path = f.string();
+            l.key_id = pp::Library::key(l.path);
+            l.name = f.stem().string();
+            l.example = example;
+            l.favorite = settings.favorites.count(l.key_id) > 0;
             fs::path           thumb = thumb_path(f);
             pp::Library        lib;
             std::string        err;
             fs::file_time_type newest = fs::last_write_time(f, e);
             if (lib.load(f.string(), err))
             {
-                const auto &d = *lib.find(pp::Library::key(l.path));
+                const auto &d = *lib.find(l.key_id);
                 l.duration = d.duration;
                 l.loop = d.loop;
+                l.title = d.title;
+                l.description = d.description;
+                l.category = d.category;
+                l.scale = d.scale;
+                l.tags = d.tags;
+                if (!l.category.empty())
+                {
+                    cat_set.insert(l.category);
+                }
                 for (const std::string &k : lib.keys())
                 {
                     newest = std::max(newest, fs::last_write_time(k, e));
@@ -669,11 +722,110 @@ void Editor::list_effects()
             listed.push_back(std::move(l));
         }
     }
+    categories.clear();
+    categories.push_back("All");
+    for (const std::string &c : cat_set)
+    {
+        categories.push_back(c);
+    }
+    if (filter_cat >= categories.size())
+    {
+        filter_cat = 0;
+    }
+}
+
+void Editor::regen_thumbnails()
+{
+    for (Listed &l : listed)
+    {
+        if (has_image(l.thumb))
+        {
+            gp_image_release(app, l.thumb);
+            l.thumb = { };
+        }
+        l.tried = false;
+    }
+}
+
+void Editor::toggle_favorite(size_t i)
+{
+    if (i >= listed.size())
+    {
+        return;
+    }
+    Listed &l = listed[i];
+    l.favorite = !l.favorite;
+    if (l.favorite)
+    {
+        settings.favorites.insert(l.key_id);
+    }
+    else
+    {
+        settings.favorites.erase(l.key_id);
+    }
+    std::string err;
+    if (!settings_path.empty())
+    {
+        save_settings(settings, settings_path, err);
+    }
+}
+
+static void preview_mover(const Preview &p, pp::Effect &ef, float dt, float elapsed)
+{
+    if (p.motion == Preview::Motion::Still)
+    {
+        return;
+    }
+    pp::ParticleSystem *root = nullptr;
+    for (const pp::Effect::Running &r : ef.running())
+    {
+        if (r.root)
+        {
+            root = r.system.get();
+            break;
+        }
+    }
+    if (!root)
+    {
+        return;
+    }
+    if (elapsed <= 1e-6f)
+    {
+        pp::Vec3 at;
+        pp::Quat q;
+        if (p.motion == Preview::Motion::Circle)
+        {
+            on_circle(p, 0, at, q);
+            root->teleport(at, q);
+            root->set_transform(at, q);
+        }
+        else if (p.motion == Preview::Motion::Fly)
+        {
+            root->teleport({ -p.distance * 0.5f, p.height, 0 }, { });
+            root->velocity = { p.speed, 0, 0 };
+        }
+    }
+    double t = static_cast<double>(elapsed) + dt;
+    if (p.motion == Preview::Motion::Circle)
+    {
+        pp::Vec3 at;
+        pp::Quat q;
+        on_circle(p, t, at, q);
+        root->set_transform(at, q);
+    }
+    else if (p.motion == Preview::Motion::Fly)
+    {
+        root->velocity = { p.speed, 0, 0 };
+        if (root->position.x > p.distance * 0.5f)
+        {
+            root->teleport({ -p.distance * 0.5f, p.height, 0 }, { });
+        }
+    }
 }
 
 void Editor::make_thumbnail(const gp_custom_frame *f)
 {
-    constexpr uint32_t SIZE = 128;
+    constexpr uint32_t SIZE = 192;
     for (Listed &l : listed)
     {
         if (l.tried)
@@ -689,27 +841,51 @@ void Editor::make_thumbnail(const gp_custom_frame *f)
         }
         std::string                  k = pp::Library::key(l.path);
         const pp::ParticleSystemDef &d = *lib.find(k);
-        pp::CaptureSettings          s;
-        s.width = s.height = SIZE;
-        s.seconds = 1 / s.fps;
-        s.transparent = false;
-        s.start = std::min({ d.duration * 0.5f, pp::settle_time(d), 2.f });
+        Preview                      prev = load_preview(l.path);
+        std::vector<pp::Vec3>        prev_mesh;
+        if (!prev.mesh.empty())
+        {
+            std::string merr;
+            import_mesh(prev.mesh, prev_mesh, merr);
+        }
+        float t = std::min({ d.duration * 0.5f, pp::settle_time(d), 2.f });
         if (!d.loop && !d.emitters.empty())
         {
             auto first = std::min_element(d.emitters.begin(), d.emitters.end(),
                 [](const auto &a, const auto &b) { return a.start_delay < b.start_delay; });
-            s.start = std::min(s.start, first->start_delay + 0.45f);
+            t = std::min(t, first->start_delay + 0.45f);
         }
-        pp::Camera   cam = d.flat ? pp::flat_camera(0, 0, SIZE / 700.f, SIZE, SIZE)
-                                  : pp::orbit_camera(0.5f, 0.35f, 650, 1);
-        pp::Captured c;
-        if (pp::capture(
-                *renderer, reinterpret_cast<pp::gl::GetProc>(f->gpu->gl_get_proc_address), lib, k,
-                cam, s, [this](const pp::EmitterDef &e) { return texture(e); },
-                [this](pp::Effect::Running &r) { fill_meshes(*r.system); }, c, err))
+        t = std::max(t, 0.2f);
+        pp::ContactRequest req;
+        req.times = { t };
+        req.yaws_deg = { 28.65f };
+        req.pitch_deg = 20.f;
+        req.tile_size = SIZE;
+        req.bloom = true;
+        req.auto_frame = true;
+        pp::ContactResult res;
+        auto              on_start = [&](pp::Effect::Running &r)
         {
-            pp::write_png(c.images[0], SIZE, SIZE, thumb_path(l.path).string(), err);
-            l.thumb = gp_image_from_rgba(app, SIZE, SIZE, c.images[0].data());
+            const std::vector<pp::Vec3> &m = !prev_mesh.empty() ? prev_mesh : mesh;
+            if (!m.empty())
+            {
+                for (const pp::EmitterDef &e : r.system->def().emitters)
+                {
+                    if (e.shape == pp::Shape::Mesh)
+                    {
+                        r.system->set_mesh(e.mesh_slot, m);
+                    }
+                }
+            }
+        };
+        if (pp::render_contact_sheet(
+                *renderer, reinterpret_cast<pp::gl::GetProc>(f->gpu->gl_get_proc_address), lib, k,
+                req, [this](const pp::EmitterDef &e) { return texture(e); }, on_start,
+                [prev](pp::Effect &ef, float dt, float elapsed)
+                { preview_mover(prev, ef, dt, elapsed); }, res, err))
+        {
+            pp::write_png(res.sheet_rgba, SIZE, SIZE, thumb_path(l.path).string(), err);
+            l.thumb = gp_image_from_rgba(app, SIZE, SIZE, res.sheet_rgba.data());
         }
         return;
     }
@@ -1224,6 +1400,33 @@ Element Editor::render(Ctx)
                                   ->redo(Ctx(&pc));
                               cx.notify();
                           }))
+              .child(div().w(6))
+              .child(chip(has_pin ? "Re-pin A" : "Pin A", false)
+                      .on_click(
+                          [](Editor &self, Ctx cx)
+                          {
+                              self.pin_snapshot();
+                              cx.notify();
+                          }))
+              .when(has_pin,
+                  [&](Element h)
+                  {
+                      return std::move(h)
+                          .child(chip(showing_pin ? "View: A (Pin)" : "View: B (Live)", showing_pin)
+                                  .on_click(
+                                      [](Editor &self, Ctx cx)
+                                      {
+                                          self.toggle_compare();
+                                          cx.notify();
+                                      }))
+                          .child(chip("Unpin", false)
+                                  .on_click(
+                                      [](Editor &self, Ctx cx)
+                                      {
+                                          self.unpin_snapshot();
+                                          cx.notify();
+                                      }));
+                  })
               .child(div().flex_1())
               .child(banner_msg.empty() ? nullptr
                                         : text(banner_msg.c_str())
@@ -1387,11 +1590,11 @@ Element Editor::render(Ctx)
                         .text_color(BG)));
     }
 
-    // The library browser overlay.
+    // The showcase library browser overlay (grid density, favorites, scale/category filters).
     auto make_browser = [&]
     {
         Element filters = div().flex_row().flex_wrap().items_center().gap(6).child(
-            div().w(220).child(raw(gp_child_view(search_input))));
+            div().w(210).child(raw(gp_child_view(search_input))));
         auto add_filter = [&](const char *label, Filter value)
         {
             filters.child(chip(label, filter == value)
@@ -1404,9 +1607,65 @@ Element Editor::render(Ctx)
                         }));
         };
         add_filter("All", Filter::All);
+        add_filter("Favorites", Filter::Favorites);
         add_filter("Loops", Filter::Loops);
         add_filter("One-shots", Filter::OneShots);
         add_filter("My effects", Filter::Mine);
+        filters.child(div().flex_1());
+        for (int cols : { 2, 3, 4 })
+        {
+            filters.child(chip(gp_fmt("%dx", cols), settings.grid_columns == cols)
+                    .on_click(
+                        [cols](Editor &self, Ctx cx)
+                        {
+                            self.settings.grid_columns = cols;
+                            std::string err;
+                            if (!self.settings_path.empty())
+                            {
+                                save_settings(self.settings, self.settings_path, err);
+                            }
+                            cx.notify();
+                        }));
+        }
+        filters.child(chip("Refresh", false)
+                .on_click(
+                    [](Editor &self, Ctx cx)
+                    {
+                        self.regen_thumbnails();
+                        cx.notify();
+                    }));
+
+        static const char *const scale_labels[] = { "All", "XS", "S", "M", "L", "XL" };
+        Element                  sub_filters = div().flex_row().flex_wrap().items_center().gap(5);
+        sub_filters.child(text("Scale:").text_size(11).text_color(SUBTEXT));
+        for (size_t si = 0; si < std::size(scale_labels); si++)
+        {
+            sub_filters.child(chip(scale_labels[si], filter_scale == si)
+                    .on_click(
+                        [si](Editor &self, Ctx cx)
+                        {
+                            self.filter_scale = si;
+                            gp_scroll_to(cx.raw(), self.browser_scroll, 0, 0);
+                            cx.notify();
+                        }));
+        }
+        if (categories.size() > 1)
+        {
+            sub_filters.child(div().w(8))
+                .child(text("Category:").text_size(11).text_color(SUBTEXT));
+            for (size_t ci = 0; ci < categories.size(); ci++)
+            {
+                sub_filters.child(chip(categories[ci].c_str(), filter_cat == ci)
+                        .on_click(
+                            [ci](Editor &self, Ctx cx)
+                            {
+                                self.filter_cat = ci;
+                                gp_scroll_to(cx.raw(), self.browser_scroll, 0, 0);
+                                cx.notify();
+                            }));
+            }
+        }
+
         auto normalize = [](std::string str)
         {
             for (char &ch : str)
@@ -1416,7 +1675,13 @@ Element Editor::render(Ctx)
             }
             return str;
         };
-        std::string          query = normalize(gp_text_input_text(app, search_input));
+        std::string query = normalize(gp_text_input_text(app, search_input));
+        int         cols = std::clamp(settings.grid_columns, 2, 4);
+        float       avail = std::max(view_w - 40.f, 360.f);
+        float       card_w = std::clamp(
+            (avail - static_cast<float>(cols - 1) * 10.f) / static_cast<float>(cols), 132.f, 260.f);
+        float pic_s = std::max(card_w - 12.f, 96.f);
+
         std::vector<Element> sections;
         for (bool examples : { true, false })
         {
@@ -1425,16 +1690,38 @@ Element Editor::render(Ctx)
             {
                 const Listed &l = listed[i];
                 if (l.example != examples || (filter == Filter::Mine && examples)
+                    || (filter == Filter::Favorites && !l.favorite)
                     || (filter == Filter::Loops && !l.loop)
-                    || (filter == Filter::OneShots && l.loop)
-                    || normalize(l.name).find(query) == std::string::npos)
+                    || (filter == Filter::OneShots && l.loop))
                 {
                     continue;
                 }
-                Element pic = has_image(l.thumb) ? img(l.thumb).w(128).h(128).rounded(6)
+                if (filter_scale > 0 && l.scale != scale_labels[filter_scale])
+                {
+                    continue;
+                }
+                if (filter_cat > 0 && filter_cat < categories.size()
+                    && l.category != categories[filter_cat])
+                {
+                    continue;
+                }
+                if (!query.empty())
+                {
+                    std::string hay = normalize(
+                        l.name + " " + l.title + " " + l.category + " " + l.description);
+                    for (const std::string &tg : l.tags)
+                    {
+                        hay += " " + normalize(tg);
+                    }
+                    if (hay.find(query) == std::string::npos)
+                    {
+                        continue;
+                    }
+                }
+                Element pic = has_image(l.thumb) ? img(l.thumb).w(pic_s).h(pic_s).rounded(6)
                                                  : div()
-                                                       .w(128)
-                                                       .h(128)
+                                                       .w(pic_s)
+                                                       .h(pic_s)
                                                        .rounded(6)
                                                        .bg(SURFACE)
                                                        .flex()
@@ -1443,30 +1730,59 @@ Element Editor::render(Ctx)
                                                        .child(text(l.tried ? "cannot load" : "...")
                                                                .text_size(11)
                                                                .text_color(SUBTEXT));
+                const char *display_name = l.title.empty() ? l.name.c_str() : l.title.c_str();
                 cells.push_back(div()
-                        .w(140)
+                        .w(card_w)
                         .p(6)
                         .rounded(8)
                         .bg(PANEL_BG)
                         .border_1()
-                        .border_color(BORDER)
+                        .border_color(l.favorite ? WARM : BORDER)
                         .flex_col()
                         .gap(4)
-                        .hover_bg(HOVER)
-                        .cursor_pointer()
-                        .on_click(
-                            [i](Editor &self, Ctx cx)
-                            {
-                                self.open_listed(i);
-                                cx.notify();
-                            })
-                        .child(std::move(pic))
-                        .child(text(l.name.c_str()).text_size(12).font_bold())
-                        .child(text(l.duration > 0
-                                ? gp_fmt("%s · %g s", l.loop ? "Loop" : "One-shot", l.duration)
-                                : "Unavailable")
-                                .text_size(11)
-                                .text_color(SUBTEXT)));
+                        .child(div()
+                                .flex_col()
+                                .gap(4)
+                                .rounded(6)
+                                .hover_bg(HOVER)
+                                .cursor_pointer()
+                                .on_click(
+                                    [i](Editor &self, Ctx cx)
+                                    {
+                                        self.open_listed(i);
+                                        cx.notify();
+                                    })
+                                .child(std::move(pic))
+                                .child(text(display_name).text_size(12).font_bold()))
+                        .child(div()
+                                .flex_row()
+                                .items_center()
+                                .gap(4)
+                                .child(text(l.duration > 0
+                                        ? gp_fmt("%s · %gs%s%s", l.loop ? "Loop" : "1-shot",
+                                              l.duration, l.scale.empty() ? "" : " · ",
+                                              l.scale.c_str())
+                                        : "Unavailable")
+                                        .flex_1()
+                                        .text_size(10)
+                                        .text_color(SUBTEXT))
+                                .child(div()
+                                        .px(5)
+                                        .py(1)
+                                        .rounded(4)
+                                        .bg(l.favorite ? WARM : SURFACE)
+                                        .hover_bg(l.favorite ? WARM : HOVER)
+                                        .cursor_pointer()
+                                        .on_click(
+                                            [i](Editor &self, Ctx cx)
+                                            {
+                                                self.toggle_favorite(i);
+                                                cx.notify();
+                                            })
+                                        .child(text(l.favorite ? "Fav" : "+Fav")
+                                                .text_size(10)
+                                                .font_bold()
+                                                .text_color(l.favorite ? BG : SUBTEXT)))));
             }
             if (cells.empty())
             {
@@ -1477,12 +1793,14 @@ Element Editor::render(Ctx)
                     .text_size(14)
                     .font_bold()
                     .text_color(ACCENT));
-            sections.push_back(div().flex_row().flex_wrap().gap(8).children(cells));
+            sections.push_back(div().flex_row().flex_wrap().gap(10).children(cells));
         }
         if (sections.empty())
         {
             sections.push_back(text(filter == Filter::Mine && query.empty()
                     ? gp_fmt("Save an effect in %s to see it here.", effects_folder.c_str())
+                    : filter == Filter::Favorites
+                    ? "No favorites yet. Click +Fav on any card to pin it here."
                     : "No matches. Try a different name or filter.")
                     .text_size(13)
                     .text_color(SUBTEXT));
@@ -1495,10 +1813,11 @@ Element Editor::render(Ctx)
             .h_full()
             .p(12)
             .flex_col()
-            .gap(10)
+            .gap(8)
             .rounded(8)
             .bg(BG)
             .child(std::move(filters))
+            .child(std::move(sub_filters))
             .child(div()
                     .flex_1()
                     .flex_col()
@@ -1547,11 +1866,13 @@ Element Editor::render(Ctx)
                               .rounded(5)
                               .bg(with_alpha(BG, 0.65f))
                               .child(text(
-                                  gp_fmt("%zu particles · %.0f fps%s", effect->particle_count(),
-                                      fps, solo_emitter >= 0 ? " · SOLO" : ""))
+                                  gp_fmt("%zu particles · %.0f fps%s%s", effect->particle_count(),
+                                      fps, solo_emitter >= 0 ? " · SOLO" : "",
+                                      showing_pin ? " · PINNED A" : ""))
                                       .text_size(11)
                                       .font_mono()
-                                      .text_color(solo_emitter >= 0 ? WARM : SUBTEXT)));
+                                      .text_color(
+                                          (solo_emitter >= 0 || showing_pin) ? WARM : SUBTEXT)));
                   })
               .when(browsing, [&](Element v) { return std::move(v).child(make_browser()); });
 
@@ -1728,6 +2049,31 @@ static void run_probe(Editor &ed)
     expect(ed.root() && ed.root()->emitters()[0].def().sprite == pp::Sprite::Star
             && ed.root()->emitters()[0].def().blend == pp::Blend::Hybrid,
         "Phase 2 fields applied to live system");
+    pn->new_effect(pcx, true);
+
+    // 7. Phase 3 features: A/B snapshot pin, Remix hue/scale/speed, Library listing & favorites.
+    float orig_speed = ed.def.emitters[0].speed.max;
+    float orig_dur = ed.def.duration;
+    ed.pin_snapshot();
+    expect(ed.has_pin && !ed.showing_pin, "pin_snapshot stores A");
+    pn->remix_hue(pcx, 120.f);
+    pn->remix_scale(pcx, 2.f);
+    expect(std::fabs(ed.def.emitters[0].speed.max - orig_speed * 2.f) < 1e-2f,
+        "remix_scale scales speed");
+    pn->remix_speed(pcx, 2.f);
+    expect(std::fabs(ed.def.duration - orig_dur * 0.5f) < 1e-2f, "remix_speed scales duration");
+    ed.toggle_compare();
+    expect(ed.showing_pin, "toggle_compare shows A");
+    ed.toggle_compare();
+    expect(!ed.showing_pin, "toggle_compare returns to B");
+    ed.unpin_snapshot();
+    expect(!ed.has_pin, "unpin_snapshot clears pin");
+    ed.list_effects();
+    expect(!ed.listed.empty(), "list_effects finds examples");
+    bool had_fav = ed.listed[0].favorite;
+    ed.toggle_favorite(0);
+    expect(ed.listed[0].favorite != had_fav, "toggle_favorite flips star");
+    ed.toggle_favorite(0); // restore user's settings state
     pn->new_effect(pcx, true);
 
     std::printf("probe: ok=%d file=%s emitters=%zu mesh_tris=%zu\n", ok ? 1 : 0,

@@ -202,6 +202,10 @@ void Panel::redo(Ctx cx)
 
 void Panel::apply(Ctx cx)
 {
+    if (ed->showing_pin)
+    {
+        ed->showing_pin = false;
+    }
     ed->library.put(ed->key, ed->def);
     ed->effect->apply(ed->key);
     ed->apply_visibility();
@@ -266,6 +270,303 @@ void Panel::export_scene(Ctx cx, const std::string &file)
     std::string err;
     bool        ok = pp::write_godot_scene(ed->def, meshes, path.string(), err);
     show(ok, ok ? "exported " + path.string() + " (see .report.txt)" : "Godot export: " + err, cx);
+}
+
+static void     rgb_to_hsv(const pp::Color &c, float &h, float &s, float &v);
+static gp_color hsv_to_rgb(float h, float s, float v, float a);
+
+static void shift_color_hue(pp::Color &c, float dh)
+{
+    float h = 0, s = 0, v = 0;
+    rgb_to_hsv(c, h, s, v);
+    if (s <= 1e-4f)
+    {
+        return;
+    }
+    h = std::fmod(h + dh, 1.f);
+    if (h < 0.f)
+    {
+        h += 1.f;
+    }
+    gp_color out = hsv_to_rgb(h, s, v, c.a);
+    c.r = out.r;
+    c.g = out.g;
+    c.b = out.b;
+}
+
+static void shift_system_hue(pp::ParticleSystemDef &sys, float dh)
+{
+    for (pp::EmitterDef &e : sys.emitters)
+    {
+        shift_color_hue(e.color_min, dh);
+        shift_color_hue(e.color_max, dh);
+        for (auto &st : e.trail.color.stops)
+        {
+            shift_color_hue(st.value, dh);
+        }
+        for (pp::AffectorDef &a : e.affectors)
+        {
+            if (auto *cr = std::get_if<pp::ColorRamp>(&a))
+            {
+                for (auto &st : cr->ramp.stops)
+                {
+                    shift_color_hue(st.value, dh);
+                }
+            }
+            else if (auto *cs = std::get_if<pp::ColorBySpeed>(&a))
+            {
+                for (auto &st : cs->ramp.stops)
+                {
+                    shift_color_hue(st.value, dh);
+                }
+            }
+        }
+        for (auto &sub : e.child_system)
+        {
+            shift_system_hue(sub, dh);
+        }
+        for (auto &sub : e.on_death)
+        {
+            shift_system_hue(sub, dh);
+        }
+        for (auto &sub : e.on_collide)
+        {
+            shift_system_hue(sub, dh);
+        }
+    }
+}
+
+static void scale_system(pp::ParticleSystemDef &sys, float f)
+{
+    for (pp::EmitterDef &e : sys.emitters)
+    {
+        e.offset = e.offset * f;
+        e.radius *= f;
+        e.extent = e.extent * f;
+        e.speed.min *= f;
+        e.speed.max *= f;
+        e.size.min *= f;
+        e.size.max *= f;
+        e.rate_per_unit /= f;
+        e.trail.min_distance *= f;
+        for (pp::AffectorDef &a : e.affectors)
+        {
+            if (auto *g = std::get_if<pp::Gravity>(&a))
+            {
+                g->acceleration = g->acceleration * f;
+            }
+            else if (auto *sr = std::get_if<pp::SizeRamp>(&a))
+            {
+                if (!sr->multiply)
+                {
+                    for (auto &st : sr->ramp.stops)
+                    {
+                        st.value *= f;
+                    }
+                }
+            }
+            else if (auto *ss = std::get_if<pp::SizeBySpeed>(&a))
+            {
+                for (auto &st : ss->ramp.stops)
+                {
+                    st.at *= f;
+                    st.value *= f;
+                }
+            }
+            else if (auto *cs = std::get_if<pp::ColorBySpeed>(&a))
+            {
+                for (auto &st : cs->ramp.stops)
+                {
+                    st.at *= f;
+                }
+            }
+            else if (auto *w = std::get_if<pp::Wind>(&a))
+            {
+                w->velocity = w->velocity * f;
+            }
+            else if (auto *t = std::get_if<pp::Turbulence>(&a))
+            {
+                t->strength *= f;
+                t->frequency /= f;
+            }
+            else if (auto *at = std::get_if<pp::Attractor>(&a))
+            {
+                at->point = at->point * f;
+                at->min_distance *= f;
+                at->strength *= f * f * f;
+            }
+            else if (auto *vx = std::get_if<pp::Vortex>(&a))
+            {
+                vx->point = vx->point * f;
+                vx->min_distance *= f;
+                vx->strength *= f;
+                vx->pull *= f;
+            }
+            else if (auto *fl = std::get_if<pp::Flocking>(&a))
+            {
+                fl->radius *= f;
+                fl->separation *= f * f;
+            }
+            else if (auto *ls = std::get_if<pp::LimitSpeed>(&a))
+            {
+                ls->max *= f;
+            }
+            else if (auto *col = std::get_if<pp::Collide>(&a))
+            {
+                col->point = col->point * f;
+            }
+        }
+        for (auto &sub : e.child_system)
+        {
+            scale_system(sub, f);
+        }
+        for (auto &sub : e.on_death)
+        {
+            scale_system(sub, f);
+        }
+        for (auto &sub : e.on_collide)
+        {
+            scale_system(sub, f);
+        }
+    }
+    for (pp::Link &l : sys.links)
+    {
+        l.offset = l.offset * f;
+    }
+}
+
+static void speed_system(pp::ParticleSystemDef &sys, float k)
+{
+    sys.duration = std::max(sys.step, sys.duration / k);
+    sys.prerun /= k;
+    for (pp::Link &l : sys.links)
+    {
+        if (l.when == pp::Link::When::Time)
+        {
+            l.time /= k;
+        }
+    }
+    for (pp::EmitterDef &e : sys.emitters)
+    {
+        e.rate *= k;
+        e.start_delay /= k;
+        e.stretch /= k;
+        for (auto &st : e.rate_ramp.stops)
+        {
+            st.at /= k;
+            st.value *= k;
+        }
+        for (pp::Burst &b : e.bursts)
+        {
+            b.time /= k;
+        }
+        e.life.min = std::max(0.01f, e.life.min / k);
+        e.life.max = std::max(0.01f, e.life.max / k);
+        e.speed.min *= k;
+        e.speed.max *= k;
+        e.spin.min *= k;
+        e.spin.max *= k;
+        for (pp::AffectorDef &a : e.affectors)
+        {
+            if (auto *g = std::get_if<pp::Gravity>(&a))
+            {
+                g->acceleration = g->acceleration * (k * k);
+            }
+            else if (auto *dr = std::get_if<pp::Drag>(&a))
+            {
+                dr->amount *= k;
+            }
+            else if (auto *w = std::get_if<pp::Wind>(&a))
+            {
+                w->velocity = w->velocity * k;
+                w->strength *= k;
+            }
+            else if (auto *t = std::get_if<pp::Turbulence>(&a))
+            {
+                t->strength *= k * k;
+                t->speed *= k;
+            }
+            else if (auto *at = std::get_if<pp::Attractor>(&a))
+            {
+                at->strength *= k * k;
+            }
+            else if (auto *vx = std::get_if<pp::Vortex>(&a))
+            {
+                vx->strength *= k * k;
+                vx->pull *= k * k;
+            }
+            else if (auto *fl = std::get_if<pp::Flocking>(&a))
+            {
+                fl->separation *= k * k;
+                fl->alignment *= k;
+                fl->cohesion *= k * k;
+            }
+            else if (auto *sr = std::get_if<pp::SpinRamp>(&a))
+            {
+                for (auto &st : sr->ramp.stops)
+                {
+                    st.value *= k;
+                }
+            }
+            else if (auto *ss = std::get_if<pp::SizeBySpeed>(&a))
+            {
+                for (auto &st : ss->ramp.stops)
+                {
+                    st.at *= k;
+                }
+            }
+            else if (auto *cs = std::get_if<pp::ColorBySpeed>(&a))
+            {
+                for (auto &st : cs->ramp.stops)
+                {
+                    st.at *= k;
+                }
+            }
+            else if (auto *ls = std::get_if<pp::LimitSpeed>(&a))
+            {
+                ls->max *= k;
+            }
+        }
+        for (auto &sub : e.child_system)
+        {
+            speed_system(sub, k);
+        }
+        for (auto &sub : e.on_death)
+        {
+            speed_system(sub, k);
+        }
+        for (auto &sub : e.on_collide)
+        {
+            speed_system(sub, k);
+        }
+    }
+}
+
+void Panel::remix_hue(Ctx cx, float delta_deg)
+{
+    if (std::isfinite(delta_deg))
+    {
+        shift_system_hue(ed->def, delta_deg / 360.f);
+        changed(cx);
+    }
+}
+
+void Panel::remix_scale(Ctx cx, float factor)
+{
+    if (factor > 0.f && std::isfinite(factor))
+    {
+        scale_system(ed->def, factor);
+        changed(cx);
+    }
+}
+
+void Panel::remix_speed(Ctx cx, float factor)
+{
+    if (factor > 0.f && std::isfinite(factor))
+    {
+        speed_system(ed->def, factor);
+        changed(cx);
+    }
 }
 
 void Panel::show(bool ok, const std::string &message, Ctx cx)
@@ -352,6 +653,8 @@ void Panel::new_effect(Ctx cx, bool discard)
     ed->previews.clear();
     ed->mesh.clear();
     ed->solo_emitter = -1;
+    ed->has_pin = false;
+    ed->showing_pin = false;
     ed->flat = ed->def.flat;
     ed->reset_camera();
     ed->restart();
@@ -427,6 +730,7 @@ void Panel::save_effect(Ctx cx, const std::string &file)
     std::string k = pp::Library::key(p.string());
     if (ok && k != ed->key)
     {
+        ed->showing_pin = false;
         ed->library.put(k, ed->def);
         if (ed->key == "(unsaved)")
         {
@@ -473,6 +777,8 @@ void Panel::load_effect(Ctx cx, const std::string &file, bool discard)
         ed->preview = load_preview(p.string());
         ed->previews.clear();
         ed->solo_emitter = -1;
+        ed->has_pin = false;
+        ed->showing_pin = false;
         ed->restart();
         if (!ed->preview.mesh.empty())
         {
@@ -2263,6 +2569,54 @@ void Panel::system_rows(Rows &rows, pp::ParticleSystemDef &def)
         rows.push_back(number("seed", &def.seed, 1, 1, 1e6f));
         rows.push_back(number("max systems", &def.max_systems, 10, 0, 1e5f));
         rows.push_back(toggle("2D (z = 0)", &def.flat));
+
+        rows.push_back(heading("Remix"));
+        rows.push_back(text("Shift palette, scale space, or retime the whole effect (undoable).")
+                .text_size(11)
+                .text_color(SUBTEXT));
+        auto hue_btn = [](const char *label, float deg)
+        {
+            return small_button(label).on_click(
+                [deg](Panel &self, Ctx cx) { self.remix_hue(cx, deg); });
+        };
+        rows.push_back(div()
+                .flex_row()
+                .items_center()
+                .gap(4)
+                .child(label_cell("hue shift", 96))
+                .child(hue_btn("-60", -60.f))
+                .child(hue_btn("-30", -30.f))
+                .child(hue_btn("+30", 30.f))
+                .child(hue_btn("+60", 60.f))
+                .child(hue_btn("180", 180.f)));
+        auto scale_btn = [](const char *label, float factor)
+        {
+            return small_button(label).on_click(
+                [factor](Panel &self, Ctx cx) { self.remix_scale(cx, factor); });
+        };
+        rows.push_back(div()
+                .flex_row()
+                .items_center()
+                .gap(4)
+                .child(label_cell("global scale", 96))
+                .child(scale_btn("0.5x", 0.5f))
+                .child(scale_btn("0.75x", 0.75f))
+                .child(scale_btn("1.5x", 1.5f))
+                .child(scale_btn("2x", 2.f)));
+        auto speed_btn = [](const char *label, float factor)
+        {
+            return small_button(label).on_click(
+                [factor](Panel &self, Ctx cx) { self.remix_speed(cx, factor); });
+        };
+        rows.push_back(div()
+                .flex_row()
+                .items_center()
+                .gap(4)
+                .child(label_cell("global speed", 96))
+                .child(speed_btn("0.5x", 0.5f))
+                .child(speed_btn("0.75x", 0.75f))
+                .child(speed_btn("1.5x", 1.5f))
+                .child(speed_btn("2x", 2.f)));
 
         rows.push_back(heading("Catalog metadata"));
         rows.push_back(div()

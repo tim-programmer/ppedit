@@ -73,7 +73,7 @@ int main(int argc, char **argv)
         names += t["name"].get<std::string>() + " ";
         CHECK(t["inputSchema"]["type"] == "object");
     }
-    CHECK(names == "create_effect get_effect set_field check_effect preview_effect ");
+    CHECK(names == "create_effect get_effect set_field patch_effect check_effect preview_effect ");
     CHECK(request("no/such")["error"]["code"] == -32601);
     // a version it does not know: it offers its own; a param of the wrong type: an error, its id
     // kept
@@ -175,6 +175,126 @@ int main(int argc, char **argv)
     CHECK(says(call("preview_effect", { { "path", bolt } }, error), "no previews") && error);
     CHECK(
         says(call("preview_effect", { { "path", bolt }, { "size", 0 } }, error), "size") && error);
+
+    // patch_effect: batched atomic edits + remove + rollback on invalid op + edge cases
+    {
+        std::string pfx = out + "/patched.json";
+        CHECK(!call("create_effect", { { "path", pfx } }, error).empty() && !error);
+        CHECK(says(call("patch_effect",
+                       { { "path", pfx },
+                           { "ops",
+                               json::array({
+                                   { { "pointer", "/title" }, { "value", "Arcane Spark" } },
+                                   { { "pointer", "/emitters/0/rate" }, { "value", 75 } },
+                                   { { "pointer", "/emitters/0/sprite" }, { "value", "star" } },
+                                   { { "pointer", "/emitters/-" }, { "value", { { "rate", 0 } } } },
+                               }) } },
+                       error),
+                  "applied 4")
+            && !error);
+        json parsed = json::parse(call("get_effect", { { "path", pfx } }, error));
+        CHECK(parsed["title"] == "Arcane Spark" && parsed["emitters"].size() == 2
+            && parsed["emitters"][0]["rate"] == 75 && parsed["emitters"][0]["sprite"] == "star");
+
+        // check_effect reports bounds & silent second emitter note without failing the check
+        std::string chk = call("check_effect", { { "path", pfx } }, error);
+        CHECK(!error && says(chk, "bounds:") && says(chk, "emitter 2 produced 0 particles"));
+
+        // remove second emitter atomically
+        CHECK(says(call("patch_effect",
+                       { { "path", pfx },
+                           { "ops",
+                               json::array(
+                                   { { { "pointer", "/emitters/1" }, { "remove", true } } }) } },
+                       error),
+                  "applied 1")
+            && !error);
+        CHECK(json::parse(call("get_effect", { { "path", pfx } }, error))["emitters"].size() == 1);
+
+        // rollback on invalid op leaves file untouched
+        std::string snap = read(pfx);
+        CHECK(says(call("patch_effect",
+                       { { "path", pfx },
+                           { "ops",
+                               json::array({
+                                   { { "pointer", "/emitters/0/rate" }, { "value", 999 } },
+                                   { { "pointer", "/emitters/0/sprite" }, { "value", "invalid" } },
+                               }) } },
+                       error),
+                  "refused")
+            && error);
+        CHECK(read(pfx) == snap);
+
+        // Edge inputs: empty ops, >256 ops, negative index remove, deeply nested value
+        CHECK(says(call("patch_effect", { { "path", pfx }, { "ops", json::array() } }, error),
+                  "non-empty")
+            && error);
+        json huge_ops = json::array();
+        for (int i = 0; i < 260; i++)
+        {
+            huge_ops.push_back({ { "pointer", "/duration" }, { "value", 1 } });
+        }
+        CHECK(says(call("patch_effect", { { "path", pfx }, { "ops", huge_ops } }, error), "256")
+            && error);
+        CHECK(says(call("patch_effect",
+                       { { "path", pfx },
+                           { "ops",
+                               json::array(
+                                   { { { "pointer", "/emitters/-1" }, { "remove", true } } }) } },
+                       error),
+                  "out of range")
+            && error);
+        CHECK(says(call("patch_effect",
+                       { { "path", pfx },
+                           { "ops",
+                               json::array(
+                                   { { { "pointer", "/emitters/" }, { "remove", true } } }) } },
+                       error),
+                  "out of range")
+            && error);
+        CHECK(says(call("patch_effect",
+                       { { "path", pfx },
+                           { "ops",
+                               json::array({ { { "pointer", "/emitters/0/child_system" },
+                                   { "value", nested } } }) } },
+                       error),
+                  "nested deeper")
+            && error);
+    }
+
+    // preview_effect multi-time / multi-yaw validation & diagnostics pass-through with mock
+    // renderer
+    {
+        ppmcp::PreviewRequest seen;
+        ppmcp::Server         mock(
+            [&](const ppmcp::PreviewRequest &req, ppmcp::PreviewOutput &o, std::string &)
+            {
+                seen = req;
+                o.png = { 137, 80, 78, 71 };
+                o.diagnostics = "tiles=4 coverage=12.5%";
+                return true;
+            });
+        json r = mock.call("preview_effect",
+            { { "path", bolt }, { "times", { 0.25, 1.0 } }, { "yaws", { 0, 90 } }, { "pitch", 25 },
+                { "size", 128 }, { "bloom", true }, { "auto_frame", true } });
+        CHECK(!r["isError"].get<bool>());
+        CHECK(r["content"].size() == 2 && r["content"][0]["type"] == "image"
+            && r["content"][1]["text"] == "tiles=4 coverage=12.5%");
+        CHECK(seen.times.size() == 2 && seen.yaws_deg.size() == 2 && seen.size == 128);
+
+        // Edge inputs: negative/empty/huge times, yaws, pitch
+        CHECK(
+            mock.call("preview_effect", { { "path", bolt }, { "times", json::array() } })["isError"]
+                .get<bool>());
+        CHECK(mock.call("preview_effect", { { "path", bolt }, { "times", { -1.0 } } })["isError"]
+                .get<bool>());
+        CHECK(mock.call("preview_effect", { { "path", bolt }, { "times", { 999.0 } } })["isError"]
+                .get<bool>());
+        CHECK(mock.call("preview_effect", { { "path", bolt }, { "yaws", { 999.0 } } })["isError"]
+                .get<bool>());
+        CHECK(mock.call("preview_effect", { { "path", bolt }, { "pitch", -100.0 } })["isError"]
+                .get<bool>());
+    }
 
     std::printf("mcp_test: %d failed\n", failures);
     return failures ? 1 : 0;

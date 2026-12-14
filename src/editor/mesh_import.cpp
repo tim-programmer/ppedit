@@ -1,9 +1,12 @@
-// Mesh import for the editor's mesh shapes, through assimp.
-#include "editor.hpp"
+// Mesh import for mesh shapes, through assimp.
+#include "math.hpp"
 
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
+
+#include <string>
+#include <vector>
 
 bool import_mesh(const std::string &path, std::vector<pp::Vec3> &corners, std::string &error)
 {

@@ -61,7 +61,7 @@ target_link_libraries(pprender PUBLIC ppruntime)
 
 # Captures an effect to frames and writes them out (the editor's export): apart from pprender, so
 # a game that only draws needs no libpng.
-add_library(ppcapture STATIC src/render/capture.cpp src/render/godot_scene.cpp)
+add_library(ppcapture STATIC src/render/capture.cpp src/render/contact.cpp src/render/godot_scene.cpp)
 target_include_directories(ppcapture PUBLIC src/render)
 target_include_directories(ppcapture SYSTEM PRIVATE ${gifh_SOURCE_DIR})
 target_link_libraries(ppcapture PUBLIC pprender PRIVATE PNG::PNG nlohmann_json::nlohmann_json)
@@ -79,12 +79,18 @@ target_link_libraries(ppmcp PUBLIC ppruntime nlohmann_json::nlohmann_json)
 add_executable(ppedit-mcp src/mcp/main.cpp)
 target_link_libraries(ppedit-mcp PRIVATE ppmcp ppcapture SDL3::SDL3 PNG::PNG)
 
+add_executable(ppedit-capture src/capture_cli/main.cpp src/editor/preview.cpp
+  src/editor/mesh_import.cpp)
+target_link_libraries(ppedit-capture PRIVATE ppcapture SDL3::SDL3 PNG::PNG assimp
+  nlohmann_json::nlohmann_json)
+
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(ppruntime PRIVATE -Wall -Wextra)
   target_compile_options(pprender PRIVATE -Wall -Wextra)
   target_compile_options(ppcapture PRIVATE -Wall -Wextra)
   target_compile_options(ppmcp PRIVATE -Wall -Wextra)
   target_compile_options(ppedit-mcp PRIVATE -Wall -Wextra)
+  target_compile_options(ppedit-capture PRIVATE -Wall -Wextra)
   target_compile_options(ppedit PRIVATE -Wall -Wextra)
 endif()
 

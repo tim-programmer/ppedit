@@ -116,13 +116,36 @@ namespace
                     { "required", { "path", "pointer", "value" } } } },
         },
         {
+            { "name", "patch_effect" },
+            { "description",
+                "Apply multiple JSON Pointer edits atomically to an effect file. Each entry in "
+                "`ops` has `pointer` and either `value` (set/append) or `remove: true` (delete an "
+                "object key or array element). Validated as a whole before writing; on any error "
+                "the file is left untouched." },
+            { "inputSchema",
+                { { "type", "object" },
+                    { "properties",
+                        { { "path", { { "type", "string" } } },
+                            { "ops",
+                                { { "type", "array" },
+                                    { "items",
+                                        { { "type", "object" },
+                                            { "properties",
+                                                { { "pointer", { { "type", "string" } } },
+                                                    { "value",
+                                                        { { "description", "any JSON value" } } },
+                                                    { "remove", { { "type", "boolean" } } } } },
+                                            { "required", { "pointer" } } } } } } } },
+                    { "required", { "path", "ops" } } } },
+        },
+        {
             { "name", "check_effect" },
             { "description",
                 "Load an effect and every effect it links to, run the chain for `seconds` (default "
-                "3) "
-                "as a game would, and report: the systems it started, its peak particle count, and "
-                "any problem (a file that does not load, a link to a missing file, a value that "
-                "stops being finite, no particles at all)." },
+                "3) as a game would, and report: started systems, peak particle count, per-emitter "
+                "peaks, world bounding box, silent emitters, and any problem (load failure, "
+                "missing "
+                "link, non-finite value, zero particles)." },
             { "inputSchema",
                 { { "type", "object" },
                     { "properties",
@@ -133,14 +156,22 @@ namespace
         {
             { "name", "preview_effect" },
             { "description",
-                "Render one frame of an effect `seconds` in (default 1), `size` px square (default "
-                "256), as the editor's first camera sees it: a PNG image. Needs a display." },
+                "Render one frame or a labeled multi-time x multi-angle contact sheet PNG of an "
+                "effect with visual diagnostics (coverage, edge clipping, bounds). Needs a "
+                "display." },
             { "inputSchema",
                 { { "type", "object" },
                     { "properties",
                         { { "path", { { "type", "string" } } },
                             { "seconds", { { "type", "number" } } },
-                            { "size", { { "type", "integer" } } } } },
+                            { "times",
+                                { { "type", "array" }, { "items", { { "type", "number" } } } } },
+                            { "yaws",
+                                { { "type", "array" }, { "items", { { "type", "number" } } } } },
+                            { "pitch", { { "type", "number" } } },
+                            { "size", { { "type", "integer" } } },
+                            { "bloom", { { "type", "boolean" } } },
+                            { "auto_frame", { { "type", "boolean" } } } } },
                     { "required", { "path" } } } },
         },
     });
@@ -232,6 +263,125 @@ namespace
         return text_result("set " + a.at("pointer").get<std::string>() + " in " + path);
     }
 
+    bool remove_pointer(json &doc, const std::string &ptr_str, std::string &error)
+    {
+        json::json_pointer ptr(ptr_str);
+        if (ptr.empty())
+        {
+            error = "cannot remove the root document";
+            return false;
+        }
+        std::string        token = ptr.back();
+        json::json_pointer parent_ptr = ptr.parent_pointer();
+        if (!doc.contains(parent_ptr))
+        {
+            error = "parent not found for " + ptr_str;
+            return false;
+        }
+        json &parent = doc.at(parent_ptr);
+        if (parent.is_object())
+        {
+            if (!parent.contains(token))
+            {
+                error = "key not found: " + ptr_str;
+                return false;
+            }
+            parent.erase(token);
+            return true;
+        }
+        if (parent.is_array())
+        {
+            bool digits = !token.empty()
+                && std::all_of(token.begin(), token.end(),
+                    [](unsigned char c) { return c >= '0' && c <= '9'; });
+            if (!digits)
+            {
+                error = "array index out of range: " + ptr_str;
+                return false;
+            }
+            char *end = nullptr;
+            long  idx = std::strtol(token.c_str(), &end, 10);
+            if (!end || end == token.c_str() || *end != '\0' || idx < 0
+                || static_cast<size_t>(idx) >= parent.size())
+            {
+                error = "array index out of range: " + ptr_str;
+                return false;
+            }
+            parent.erase(parent.begin() + idx);
+            return true;
+        }
+        error = "parent is neither object nor array: " + ptr_str;
+        return false;
+    }
+
+    json patch_effect(const json &a)
+    {
+        std::string path = a.at("path").get<std::string>();
+        const json &ops = a.at("ops");
+        if (!ops.is_array() || ops.empty() || ops.size() > 256)
+        {
+            return text_result("ops: non-empty array of at most 256 operations", true);
+        }
+        bool        read = false;
+        std::string text = read_file(path, read);
+        if (!read)
+        {
+            return text_result("cannot read " + path, true);
+        }
+        json doc;
+        try
+        {
+            doc = json::parse(text);
+            for (size_t i = 0; i < ops.size(); i++)
+            {
+                const json &op = ops[i];
+                if (!op.is_object() || !op.contains("pointer") || !op["pointer"].is_string())
+                {
+                    return text_result(
+                        "cannot apply op " + std::to_string(i) + ": missing string pointer", true);
+                }
+                std::string ptr_str = op.at("pointer").get<std::string>();
+                if (op.value("remove", false))
+                {
+                    std::string err;
+                    if (!remove_pointer(doc, ptr_str, err))
+                    {
+                        return text_result(
+                            "cannot apply op " + std::to_string(i) + ": " + err, true);
+                    }
+                }
+                else
+                {
+                    if (!op.contains("value"))
+                    {
+                        return text_result("cannot apply op " + std::to_string(i)
+                                + ": missing value (or set remove: true)",
+                            true);
+                    }
+                    doc[json::json_pointer(ptr_str)] = op.at("value");
+                }
+            }
+        }
+        catch (const std::exception &e)
+        {
+            return text_result(std::string("cannot apply patch: ") + e.what(), true);
+        }
+        pp::ParticleSystemDef def;
+        std::string           error;
+        if (!pp::from_json(doc.dump(), def, error))
+        {
+            return text_result("refused, the file is unchanged: " + error, true);
+        }
+        std::ofstream f(path, std::ios::binary);
+        f << doc.dump(2) << "\n";
+        f.close();
+        if (!f)
+        {
+            return text_result("cannot write " + path, true);
+        }
+        return text_result("applied " + std::to_string(ops.size()) + " ops to " + path);
+    }
+
     json check_effect(const json &a)
     {
         std::string path = a.at("path").get<std::string>();
@@ -246,9 +396,11 @@ namespace
         {
             return text_result("problem: " + error, true);
         }
-        std::string              key = pp::Library::key(path);
-        std::vector<std::string> started;
-        pp::Effect               effect(library, key,
+        std::string                  key = pp::Library::key(path);
+        const pp::ParticleSystemDef *root_def = library.find(key);
+        std::vector<size_t>          emitter_peaks(root_def ? root_def->emitters.size() : 0, 0);
+        std::vector<std::string>     started;
+        pp::Effect                   effect(library, key,
             [&](pp::Effect::Running &r)
             {
                 if (std::find(started.begin(), started.end(), r.name) == started.end())
@@ -256,9 +408,11 @@ namespace
                     started.push_back(r.name);
                 }
             });
-        size_t                   peak = 0;
-        float                    peak_at = 0, broke_at = -1;
-        int                      steps = static_cast<int>(std::lround(seconds / pp::FixedStep::dt));
+        size_t                       peak = 0;
+        float                        peak_at = 0, broke_at = -1;
+        pp::Vec3                     lo { }, hi { };
+        bool                         has_bounds = false;
+        int steps = static_cast<int>(std::lround(seconds / pp::FixedStep::dt));
         for (int i = 1; i <= steps; i++)
         {
             effect.update(pp::FixedStep::dt);
@@ -270,17 +424,44 @@ namespace
             }
             for (const pp::Effect::Running &r : effect.running())
             {
+                if (r.root)
+                {
+                    const auto &es = r.system->emitters();
+                    for (size_t k = 0; k < es.size() && k < emitter_peaks.size(); k++)
+                    {
+                        size_t cnt = es[k].particles().size() + es[k].children().size()
+                            + es[k].death_systems().size() + es[k].collide_systems().size();
+                        emitter_peaks[k] = std::max(emitter_peaks[k], cnt);
+                    }
+                }
                 each_particle(*r.system,
                     [&](const pp::Particle &p)
                     {
-                        if (broke_at < 0
-                            && !std::ranges::all_of(
-                                std::initializer_list<float> { p.position.x, p.position.y,
-                                    p.position.z, p.size, p.color.r, p.color.g, p.color.b,
-                                    p.color.a },
-                                [](float v) { return std::isfinite(v); }))
+                        bool finite = std::ranges::all_of(
+                            std::initializer_list<float> { p.position.x, p.position.y, p.position.z,
+                                p.size, p.color.r, p.color.g, p.color.b, p.color.a },
+                            [](float v) { return std::isfinite(v); });
+                        if (!finite)
                         {
-                            broke_at = i * pp::FixedStep::dt;
+                            if (broke_at < 0)
+                            {
+                                broke_at = i * pp::FixedStep::dt;
+                            }
+                            return;
+                        }
+                        if (!has_bounds)
+                        {
+                            lo = hi = p.position;
+                            has_bounds = true;
+                        }
+                        else
+                        {
+                            lo.x = std::min(lo.x, p.position.x);
+                            lo.y = std::min(lo.y, p.position.y);
+                            lo.z = std::min(lo.z, p.position.z);
+                            hi.x = std::max(hi.x, p.position.x);
+                            hi.y = std::max(hi.y, p.position.y);
+                            hi.z = std::max(hi.z, p.position.z);
                         }
                     });
             }
@@ -292,7 +473,27 @@ namespace
             out << " " << s;
         }
         out << ". peak " << peak << " particles at " << peak_at << " s";
-        std::vector<std::string> problems;
+        if (has_bounds)
+        {
+            out << ". bounds: [" << lo.x << ", " << lo.y << ", " << lo.z << "]..[" << hi.x << ", "
+                << hi.y << ", " << hi.z << "]";
+        }
+        std::vector<std::string> problems, notes;
+        if (root_def && !emitter_peaks.empty())
+        {
+            out << ". emitters:";
+            for (size_t k = 0; k < emitter_peaks.size(); k++)
+            {
+                const auto &edef = root_def->emitters[k];
+                out << " E" << (k + 1) << "=" << emitter_peaks[k];
+                if (edef.enabled && emitter_peaks[k] == 0)
+                {
+                    notes.push_back("emitter " + std::to_string(k + 1)
+                        + (edef.name.empty() ? "" : " (" + edef.name + ")")
+                        + " produced 0 particles");
+                }
+            }
+        }
         if (broke_at >= 0)
         {
             problems.push_back(
@@ -303,6 +504,10 @@ namespace
             problems.push_back("no particles at all in that time");
         }
         out << (problems.empty() ? ". no problems." : ".");
+        for (const std::string &n : notes)
+        {
+            out << "\nnote: " << n;
+        }
         for (const std::string &p : problems)
         {
             out << "\nproblem: " << p;
@@ -328,29 +533,89 @@ json Server::call(const std::string &name, const json &a)
         {
             return set_field(a);
         }
+        if (name == "patch_effect")
+        {
+            return patch_effect(a);
+        }
         if (name == "check_effect")
         {
             return check_effect(a);
         }
         if (name == "preview_effect")
         {
-            std::string          path = a.at("path").get<std::string>();
-            double               seconds = a.value("seconds", 1.0);
-            int                  size = a.value("size", 256);
-            std::vector<uint8_t> png;
-            std::string          error;
-            if (!(seconds >= 0 && seconds <= 60) || size < 16 || size > 1024)
+            PreviewRequest req;
+            req.path = a.at("path").get<std::string>();
+            req.size = a.value("size", 256);
+            req.bloom = a.value("bloom", true);
+            req.auto_frame = a.value("auto_frame", true);
+            double pitch = a.value("pitch", 20.0);
+            if (!(pitch >= -89.0 && pitch <= 89.0))
+            {
+                return text_result("pitch: -89 to 89 degrees", true);
+            }
+            req.pitch_deg = static_cast<float>(pitch);
+            if (req.size < 16 || req.size > 1024)
             {
                 return text_result("seconds: 0 to 60; size: 16 to 1024 px", true);
             }
-            if (!preview_ || !preview_(path, static_cast<float>(seconds), size, png, error))
+            if (a.contains("times"))
+            {
+                const json &ts = a.at("times");
+                if (!ts.is_array() || ts.empty() || ts.size() > 8)
+                {
+                    return text_result("times: array of 1 to 8 timestamps (0 to 60 s)", true);
+                }
+                req.times.clear();
+                for (const json &v : ts)
+                {
+                    double t = v.get<double>();
+                    if (!(t >= 0.0 && t <= 60.0))
+                    {
+                        return text_result("times: each value must be from 0 to 60 s", true);
+                    }
+                    req.times.push_back(static_cast<float>(t));
+                }
+            }
+            else
+            {
+                double seconds = a.value("seconds", 1.0);
+                if (!(seconds >= 0.0 && seconds <= 60.0))
+                {
+                    return text_result("seconds: 0 to 60; size: 16 to 1024 px", true);
+                }
+                req.times = { static_cast<float>(seconds) };
+            }
+            if (a.contains("yaws"))
+            {
+                const json &ys = a.at("yaws");
+                if (!ys.is_array() || ys.empty() || ys.size() > 4)
+                {
+                    return text_result("yaws: array of 1 to 4 angles in degrees", true);
+                }
+                req.yaws_deg.clear();
+                for (const json &v : ys)
+                {
+                    double y = v.get<double>();
+                    if (!(y >= -360.0 && y <= 360.0))
+                    {
+                        return text_result("yaws: -360 to 360 degrees", true);
+                    }
+                    req.yaws_deg.push_back(static_cast<float>(y));
+                }
+            }
+            PreviewOutput out;
+            std::string   error;
+            if (!preview_ || !preview_(req, out, error))
             {
                 return text_result(preview_ ? error : "no previews here", true);
             }
-            return { { "content",
-                         json::array({ { { "type", "image" }, { "data", base64(png) },
-                             { "mimeType", "image/png" } } }) },
-                { "isError", false } };
+            json content = json::array({ { { "type", "image" }, { "data", base64(out.png) },
+                { "mimeType", "image/png" } } });
+            if (!out.diagnostics.empty())
+            {
+                content.push_back({ { "type", "text" }, { "text", out.diagnostics } });
+            }
+            return { { "content", std::move(content) }, { "isError", false } };
         }
     }
     catch (const std::exception &e) // (a missing or mistyped argument)
@@ -406,8 +671,9 @@ json Server::answer(const std::string &method, const json &params, json reply)
             { "serverInfo", { { "name", "ppedit-mcp" }, { "version", "0.1.0" } } },
             { "instructions",
                 "Particle effects for ppedit's runtime, as JSON files. Start from create_effect "
-                "(from an example to learn the format), read with get_effect, change values with "
-                "set_field, then check_effect and preview_effect." },
+                "(from an example to learn the format), read with get_effect, edit with set_field "
+                "or patch_effect (batched atomic edits), then verify with check_effect and "
+                "preview_effect (single frame or multi-time/multi-angle contact sheet)." },
         };
     }
     else if (method == "ping")

@@ -39,6 +39,14 @@ struct Editor
     int  solo_emitter = -1;
     void apply_visibility();
 
+    // A/B snapshot comparison: pin the current definition and flip between Pinned (A) and Live (B).
+    bool                  has_pin = false;
+    bool                  showing_pin = false;
+    pp::ParticleSystemDef pinned_def;
+    void                  pin_snapshot();
+    void                  toggle_compare();
+    void                  unpin_snapshot();
+
     // the viewport: GL objects made in init, freed in destroy
     gp_custom                      custom { };
     std::unique_ptr<pp::Renderer>  renderer;
@@ -138,11 +146,12 @@ struct Editor
     // capture, cached beside the file as <name>.thumb.png). A click opens one.
     struct Listed
     {
-        std::string path, name;
-        bool        example = false, loop = false;
-        float       duration = 0;
-        gp_image    thumb { };     // {0, 0}: none yet
-        bool        tried = false; // a thumbnail was loaded or made (or could not be)
+        std::string              path, key_id, name, title, description, category, scale;
+        std::vector<std::string> tags;
+        bool                     example = false, loop = false, favorite = false;
+        float                    duration = 0;
+        gp_image                 thumb { };     // {0, 0}: none yet
+        bool                     tried = false; // a thumbnail was loaded or made (or could not be)
     };
     gp_app   *app = nullptr;
     bool      browsing = false;
@@ -151,13 +160,19 @@ struct Editor
     enum class Filter
     {
         All,
+        Favorites,
         Loops,
         OneShots,
         Mine
     } filter = Filter::All;
-    std::vector<Listed> listed;
-    void                list_effects(); // the folders again, with the thumbnails cached up to date
+    size_t                   filter_scale = 0; // 0: all, 1..5: XS..XL
+    size_t                   filter_cat = 0;   // 0: all, 1..N: index into categories
+    std::vector<std::string> categories;
+    std::vector<Listed>      listed;
+    void list_effects(); // the folders again, with the thumbnails cached up to date
     void make_thumbnail(const gp_custom_frame *f); // the next missing one (GL is current)
+    void regen_thumbnails();
+    void toggle_favorite(size_t i);
     void open_listed(size_t i);
     void toggle_library(gpuic::Ctx cx);
 
@@ -294,6 +309,9 @@ struct Panel
         gpuic::Ctx cx, const std::vector<Down> &at, size_t index, const std::string &file);
     void show(bool ok, const std::string &message, gpuic::Ctx cx); // the status line
     void export_scene(gpuic::Ctx cx, const std::string &file); // native Godot particles (step 22)
+    void remix_hue(gpuic::Ctx cx, float delta_deg);
+    void remix_scale(gpuic::Ctx cx, float factor);
+    void remix_speed(gpuic::Ctx cx, float factor);
     // Where a dialog for this kind of file ("effects", "meshes", "textures") starts: the folder
     // the last one chose in, if it is still there, else the effects folder, Documents or home.
     std::string dialog_start(const char *kind) const;
