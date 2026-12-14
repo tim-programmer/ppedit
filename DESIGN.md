@@ -487,11 +487,10 @@ three.quarks): what they offer that ppedit lacks, cheapest and most useful first
 23. **Example browser.** The editor lists `examples/effects/` (and the effects folder) with a
     thumbnail each (step 20's capture, cached beside the file); a click opens it. Checked with a
     probe: the list matches the folder; a click loads the effect.
-    Built as a Browse button on the toolbar: a grid over the viewport, the examples (their folder
-    named at build time) and then the effects folder. A thumbnail is one 128 px frame from the
-    editor's first camera, partway in (its middle, or once it has settled, whichever is sooner,
-    at most 2 s: the capture's new `start`), made one a frame in the viewport's draw and kept as
-    `<name>.thumb.png` (ignored by git) until the effect is newer.
+    Open **Library** to search examples and saved effects by name or filter by playback mode.
+    The grid uses a 128 px frame from the default camera. It samples short bursts early and
+    generates one thumbnail per frame, cached as `<name>.thumb.png` until the effect or one of
+    its dependencies changes. See the [example guide](examples/README.md) for editing exercises.
 24. **MCP server.** `ppedit-mcp`, giving coding agents tools to create, edit, check (load and run,
     as the examples test does) and preview (step 20's capture) effects through the runtime and
     the JSON format. Tests, on step 4's JSON and step 20's capture: each tool's result for a

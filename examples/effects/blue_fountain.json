@@ -1,0 +1,60 @@
+{
+  "duration": 6,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 2,
+  "emitters": [
+    {
+      "offset": [0, 0, 0],
+      "rate": 220,
+      "speed": [400, 460],
+      "life": [1.9, 2.2],
+      "size": [4, 7],
+      "spread": 9,
+      "trail": {"length": 5, "width": [[0, 0.7], [1, 0]]},
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, -400, 0]},
+        {"type": "collide", "point": [0, 0, 0], "normal": [0, 1, 0], "kill": true},
+        {
+          "type": "color_ramp",
+          "ramp": [[0, [0.09, 0.45, 1, 0.6]], [0.5, [0.38, 0.91, 1, 0.9]], [1, [0.2, 0.45, 0.95, 0]]]
+        }
+      ]
+    },
+    {
+      "offset": [0, 0, 0],
+      "rate": 220,
+      "speed": [400, 460],
+      "life": [1.9, 2.2],
+      "size": [4, 7],
+      "spread": 31,
+      "trail": {"length": 5, "width": [[0, 0.7], [1, 0]]},
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, -400, 0]},
+        {"type": "collide", "point": [0, 0, 0], "normal": [0, 1, 0], "kill": true},
+        {
+          "type": "color_ramp",
+          "ramp": [[0, [0.09, 0.45, 1, 0.6]], [0.5, [0.38, 0.91, 1, 0.9]], [1, [0.2, 0.45, 0.95, 0]]]
+        }
+      ]
+    },
+    {
+      "offset": [0, 0, 0],
+      "rate": 24,
+      "speed": [30, 70],
+      "life": [1, 2],
+      "size": [1, 1],
+      "texture": {"path": "../textures/smoke.png"},
+      "blend": "alpha",
+      "rotation": [-180, 180],
+      "spin": [-45, 45],
+      "affectors": [
+        {"type": "size_ramp", "ramp": [[0, 20], [1, 140]]},
+        {
+          "type": "color_ramp",
+          "ramp": [[0, [0.55, 0.85, 1, 0]], [0.2, [0.55, 0.85, 1, 0.35]], [1, [0.55, 0.85, 1, 0]]]
+        }
+      ]
+    }
+  ]
+}

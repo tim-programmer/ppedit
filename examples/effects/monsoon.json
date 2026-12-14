@@ -1,0 +1,39 @@
+{
+  "duration": 6,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 1,
+  "emitters": [
+    {
+      "offset": [0, 460, 0],
+      "rate": 310,
+      "speed": [510, 620],
+      "life": [1, 1],
+      "size": [2, 3],
+      "direction": [-0.23, -1, 0],
+      "spread": 2,
+      "shape": "box",
+      "extent": [780, 10, 420],
+      "trail": {"length": 4, "width": [[0, 1], [1, 0]]},
+      "affectors": [
+        {"type": "collide", "point": [0, 0, 0], "normal": [0, 1, 0], "kill": true},
+        {"type": "color_ramp", "ramp": [[0, [0.4, 0.7, 1, 0]], [0.2, [0.4, 0.7, 1, 0.7]], [1, [0.4, 0.7, 1, 0]]]}
+      ]
+    },
+    {
+      "offset": [0, 2, 0],
+      "rate": 48,
+      "speed": [0, 0],
+      "life": [0.35, 0.65],
+      "size": [1, 1],
+      "texture": {"path": "../textures/ring.png"},
+      "facing": "flat",
+      "shape": "box",
+      "extent": [780, 10, 420],
+      "affectors": [
+        {"type": "size_ramp", "ramp": [[0, 3], [1, 70]]},
+        {"type": "color_ramp", "ramp": [[0, [0.4, 0.65, 1, 0]], [0.2, [0.4, 0.65, 1, 0.7]], [1, [0.4, 0.65, 1, 0]]]}
+      ]
+    }
+  ]
+}

@@ -24,6 +24,7 @@ static uint64_t built_generation = 0;
 
 void Panel::changed(Ctx cx)
 {
+    pending_file.clear();
     edits++;
     if (!picker_edit)
     {
@@ -57,7 +58,8 @@ void Panel::fresh_history()
 {
     undo_steps.clear();
     redo_steps.clear();
-    committed = pp::to_json(ed->def);
+    saved_preview = ed->preview;
+    saved = committed = pp::to_json(ed->def);
 }
 
 // After an undo or redo: the definition is back as it was. Running emitters are matched to it by
@@ -69,6 +71,8 @@ void Panel::restore(Ctx cx, size_t emitters_before)
         ed->library.put(ed->key, ed->def);
         ed->restart();
     }
+    pending_file.clear();
+    gp_text_input_set_text(cx.raw(), texture_input, "");
     apply(cx);
     committed = pp::to_json(ed->def);
     scrub_stepped = false; // (an undo mid-scrub: the rest of the drag is a step of its own)
@@ -246,12 +250,22 @@ void Panel::save_effect(Ctx cx, const std::string &file)
     if (ok)
     {
         show_file(cx, p);
+        pending_file.clear();
+        saved_preview = ed->preview;
+        saved = committed;
     }
     show(ok, ok ? "saved " + p.string() : err, cx);
 }
 
-void Panel::load_effect(Ctx cx, const std::string &file)
+void Panel::load_effect(Ctx cx, const std::string &file, bool discard)
 {
+    if (!discard && modified())
+    {
+        pending_file = file;
+        cx.notify();
+        return;
+    }
+    pending_file.clear();
     std::filesystem::path p = effect_path(*ed, file, false);
     pp::Library           library; // the file, and every effect it links to
     std::string           err, mesh_failed;
@@ -283,16 +297,20 @@ void Panel::load_effect(Ctx cx, const std::string &file)
         }
         fresh_history();
         path.clear();
-        selected = 0;
+        select_emitter(cx, 0);
+        page = Page::Emitters;
+        group = Group::Spawn;
+        ed->flat = ed->def.flat;
+        ed->export_status.clear();
     }
     if (ok)
     {
         show_file(cx, p);
     }
-    show(ok,
+    show(ok && mesh_failed.empty(),
         !ok ? err
-            : mesh_failed.empty() ? "loaded " + p.string()
-                                  : "loaded " + p.string() + ", but not its mesh: " + mesh_failed,
+            : mesh_failed.empty() ? "Loaded " + p.filename().string()
+                                  : "Could not load preview mesh: " + mesh_failed,
         cx);
 }
 
@@ -339,6 +357,10 @@ void Panel::set_texture(Ctx cx, const std::vector<Down> &at, size_t index, const
         return; // (the emitter went while the dialog was up)
     }
     d->emitters[index].texture.path = file;
+    if (at == path && index == selected)
+    {
+        gp_text_input_set_text(cx.raw(), texture_input, file.c_str());
+    }
     // a path that failed before is tried again (the file may be fixed now)
     auto failed = ed->textures.find(file);
     if (failed != ed->textures.end() && failed->second == 0)
@@ -350,11 +372,26 @@ void Panel::set_texture(Ctx cx, const std::vector<Down> &at, size_t index, const
 
 static Element small_button(const char *label)
 {
-    return div().px(8).py(2).rounded(4).bg(SURFACE).hover_bg(HOVER).cursor_pointer().child(
+    return div().px(9).py(4).rounded(4).bg(SURFACE).hover_bg(HOVER).cursor_pointer().child(
         text(label).text_size(13));
 }
 
-static Element heading(const char *label) { return text(label).text_size(14).font_bold().mt(10); }
+static Element tab(const char *name, bool active)
+{
+    return div()
+        .px(9)
+        .py(5)
+        .rounded(5)
+        .bg(active ? ACCENT : SURFACE)
+        .hover_bg(active ? ACCENT : HOVER)
+        .cursor_pointer()
+        .child(text(name).text_size(13).text_color(active ? BASE : TEXTC));
+}
+
+static Element heading(const char *label)
+{
+    return text(label).text_size(14).font_bold().text_color(ACCENT).mt(8);
+}
 
 static Element label_cell(const char *label)
 {
@@ -389,7 +426,7 @@ template <class T> static Element number(const char *label, T *v, float step, fl
                 self.changed(cx);
             }))
         .child(div()
-                .w(90)
+                .w(112)
                 .px(6)
                 .py(2)
                 .rounded(4)
@@ -439,7 +476,7 @@ static Element choice(const char *label, E *v, const char *const (&names)[N])
         .items_center()
         .gap(6)
         .child(label_cell(label))
-        .child(small_button(names[static_cast<int>(*v)])
+        .child(small_button(gp_fmt("%s  >", names[static_cast<int>(*v)]))
                 .on_click(
                     [v](Panel &self, Ctx cx)
                     {
@@ -455,7 +492,7 @@ static Element toggle(const char *label, bool *v)
         .items_center()
         .gap(6)
         .child(label_cell(label))
-        .child(small_button(*v ? "on" : "off")
+        .child(tab(*v ? "On" : "Off", *v)
                 .on_click(
                     [v](Panel &self, Ctx cx)
                     {
@@ -485,8 +522,8 @@ static void color(Rows &rows, const char *label, pp::Color *c)
             .gap(6)
             .child(label_cell(label))
             .child(div()
-                    .w(14)
-                    .h(14)
+                    .w(112)
+                    .h(20)
                     .rounded(3)
                     .bg(gp_color { c->r, c->g, c->b, 1 })
                     .cursor_pointer()
@@ -508,6 +545,7 @@ static void stop_value(Rows &rows, const char *label, float *v)
 {
     rows.push_back(number(label, v, 0.1f, -1e4f, 1e4f));
 }
+
 static void stop_value(Rows &rows, const char *label, pp::Color *c) { color(rows, label, c); }
 
 // ---- curve and gradient editors (DESIGN.md, step 16): drag a stop, double-click empty space to
@@ -885,8 +923,83 @@ static const char *const blends[] = { "additive", "alpha" };
 static const char *const facings[] = { "camera", "flat", "velocity" };
 static const char *const frame_modes[] = { "random", "over life" };
 
-static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity texture_input)
+static void spawn_rows(Rows &rows, pp::EmitterDef *e, size_t index)
 {
+    rows.push_back(heading("Emission"));
+    if (e->rate_ramp.stops.empty())
+    {
+        rows.push_back(number("rate / second", &e->rate, 10, 0, 1e5f));
+    }
+    else
+    {
+        rows.push_back(text("Rate follows the curve below. Clear its stops to use a constant rate.")
+                .text_size(12)
+                .text_color(SUBTEXT));
+    }
+    rows.push_back(number("start delay (s)", &e->start_delay, 0.05f, 0, 1e4f));
+    range(rows, "life (s)", &e->life, 0.05f, 0.01f, 1e3f);
+    rows.push_back(number("max particles", &e->max_particles, 100, 0, 1e6f));
+    rows.push_back(choice("space", &e->space, spaces));
+    rows.push_back(heading("Source"));
+    rows.push_back(choice("shape", &e->shape, shapes));
+    if (e->shape == pp::Shape::Mesh)
+    {
+        rows.push_back(div()
+                .flex_row()
+                .items_center()
+                .gap(6)
+                .child(label_cell("mesh slot"))
+                .child(text(e->mesh_slot.c_str()).text_size(13).font_mono()));
+    }
+    vec3(rows, "offset", &e->offset, 5, -1e4f, 1e4f);
+
+    using pp::Shape;
+    if (e->shape == Shape::Circle || e->shape == Shape::Sphere)
+    {
+        rows.push_back(number("radius", &e->radius, 1, 0, 1e4f));
+    }
+    else if (e->shape == Shape::Line)
+    {
+        rows.push_back(number("length", &e->extent.x, 1, 0, 1e4f));
+    }
+    else if (e->shape == Shape::Box)
+    {
+        vec3(rows, "extent", &e->extent, 1, 0, 1e4f);
+    }
+    if (e->shape == Shape::Circle || e->shape == Shape::Sphere || e->shape == Shape::Box)
+    {
+        rows.push_back(toggle("on surface", &e->surface));
+    }
+    rows.push_back(heading("Bursts"));
+    for (size_t i = 0; i < e->bursts.size(); i++)
+    {
+        rows.push_back(number(gp_fmt("burst %zu time", i + 1), &e->bursts[i].time, 0.05f, 0, 1e4f));
+        rows.push_back(div()
+                .flex_row()
+                .items_center()
+                .gap(6)
+                .child(number(gp_fmt("burst %zu count", i + 1), &e->bursts[i].count, 1, 0, 1e5f))
+                .child(small_button("x").on_click(
+                    [e, i](Panel &self, Ctx cx)
+                    {
+                        e->bursts.erase(e->bursts.begin() + static_cast<ptrdiff_t>(i));
+                        self.changed(cx);
+                    })));
+    }
+    rows.push_back(small_button("+ burst").on_click(
+        [e](Panel &self, Ctx cx)
+        {
+            e->bursts.push_back({ 0, 10 });
+            self.changed(cx);
+        }));
+
+    rows.push_back(heading("Rate over time"));
+    rows.push_back(
+        text("A curve overrides the constant rate. Double-click to add or remove a stop.")
+            .text_size(12)
+            .text_color(SUBTEXT));
+    ramp(rows, "rate ramp", &e->rate_ramp, 10);
+    rows.push_back(heading("Nested systems"));
     bool systems = !e->child_system.empty();
     rows.push_back(div()
             .flex_row()
@@ -914,8 +1027,7 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity 
                                      [index](Panel &self, Ctx cx)
                                      {
                                          self.path.push_back({ index, false });
-                                         self.selected = 0;
-                                         cx.notify();
+                                         self.select_emitter(cx, 0);
                                      })
                            : nullptr));
     bool deaths = !e->on_death.empty();
@@ -954,84 +1066,50 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity 
                                     [index](Panel &self, Ctx cx)
                                     {
                                         self.path.push_back({ index, true });
-                                        self.selected = 0;
-                                        cx.notify();
+                                        self.select_emitter(cx, 0);
                                     })
                           : nullptr));
     if (deaths)
     {
         rows.push_back(number("death inherit", &e->on_death_inherit, 0.05f, 0, 2));
     }
-    rows.push_back(choice("shape", &e->shape, shapes));
-    if (e->shape == pp::Shape::Mesh)
-    {
-        rows.push_back(div()
-                .flex_row()
-                .items_center()
-                .gap(6)
-                .child(label_cell("mesh slot"))
-                .child(text(e->mesh_slot.c_str()).text_size(13).font_mono()));
-    }
-    vec3(rows, "offset", &e->offset, 5, -1e4f, 1e4f);
-    rows.push_back(number("radius", &e->radius, 1, 0, 1e4f));
-    vec3(rows, "extent", &e->extent, 1, 0, 1e4f);
-    rows.push_back(toggle("on surface", &e->surface));
+}
+
+static void motion_rows(Rows &rows, pp::EmitterDef *e)
+{
+    rows.push_back(heading("Initial velocity"));
     rows.push_back(toggle("along normal", &e->along_normal));
-    rows.push_back(number("rate", &e->rate, 10, 0, 1e5f));
-    ramp(rows, "rate ramp", &e->rate_ramp, 10);
-    for (size_t i = 0; i < e->bursts.size(); i++)
-    {
-        rows.push_back(number(gp_fmt("burst %zu time", i + 1), &e->bursts[i].time, 0.05f, 0, 1e4f));
-        rows.push_back(div()
-                .flex_row()
-                .items_center()
-                .gap(6)
-                .child(number(gp_fmt("burst %zu count", i + 1), &e->bursts[i].count, 1, 0, 1e5f))
-                .child(small_button("x").on_click(
-                    [e, i](Panel &self, Ctx cx)
-                    {
-                        e->bursts.erase(e->bursts.begin() + static_cast<ptrdiff_t>(i));
-                        self.changed(cx);
-                    })));
-    }
-    rows.push_back(small_button("+ burst").on_click(
-        [e](Panel &self, Ctx cx)
-        {
-            e->bursts.push_back({ 0, 10 });
-            self.changed(cx);
-        }));
-    rows.push_back(number("start delay", &e->start_delay, 0.05f, 0, 1e4f));
     rows.push_back(number("inherit velocity", &e->inherit, 0.05f, 0, 2));
     range(rows, "speed", &e->speed, 5, 0, 1e5f);
-    range(rows, "life", &e->life, 0.05f, 0.01f, 1e3f);
-    range(rows, "size", &e->size, 0.5f, 0, 1e4f);
-    range(rows, "rotation", &e->rotation, 5, -360, 360);
-    range(rows, "spin", &e->spin, 10, -3600, 3600);
     vec3(rows, "direction", &e->direction, 0.05f, -1, 1);
     rows.push_back(number("spread", &e->spread, 1, 0, 180));
-    color(rows, "color min", &e->color_min);
-    color(rows, "color max", &e->color_max);
-    rows.push_back(choice("space", &e->space, spaces));
-    rows.push_back(number("max particles", &e->max_particles, 100, 0, 1e6f));
-    rows.push_back(number("trail points", &e->trail.length, 1, 0, 256)); // (a ribbon behind each)
-    if (e->trail.length)
-    {
-        ramp(rows, "trail width", &e->trail.width, 1);
-        ramp(rows, "trail color", &e->trail.color, 1);
-    }
+
+    rows.push_back(heading("Rotation and spin"));
+    range(rows, "rotation", &e->rotation, 5, -360, 360);
+    range(rows, "spin", &e->spin, 10, -3600, 3600);
+}
+
+static void style_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity texture_input)
+{
+    rows.push_back(heading("Sprite"));
+    range(rows, "size", &e->size, 0.5f, 0, 1e4f);
+    rows.push_back(choice("blend", &e->blend, blends));
+    rows.push_back(choice("facing", &e->facing, facings));
     rows.push_back(div()
             .flex_row()
             .items_center()
             .gap(6)
             .child(label_cell("texture"))
-            .child(text(e->texture.path.empty() ? "(a soft dot)" : e->texture.path.c_str())
+            .child(text(e->texture.path.empty()
+                    ? "Soft dot"
+                    : std::filesystem::path(e->texture.path).filename().string().c_str())
                     .text_size(13)
                     .font_mono()));
     rows.push_back(div()
             .flex_row()
             .items_center()
             .gap(6)
-            .child(div().w(250).child(raw(gp_child_view(texture_input))))
+            .child(div().flex_1().child(raw(gp_child_view(texture_input))))
             .child(small_button("Set").on_click(
                 [index](Panel &self, Ctx cx)
                 {
@@ -1061,25 +1139,57 @@ static void emitter_rows(Rows &rows, pp::EmitterDef *e, size_t index, gp_entity 
             .child(small_button("Clear").on_click(
                 [e](Panel &self, Ctx cx)
                 {
+                    gp_text_input_set_text(cx.raw(), self.texture_input, "");
                     e->texture.path.clear();
                     self.changed(cx);
                 })));
     rows.push_back(number("texture columns", &e->texture.columns, 1, 1, 64));
     rows.push_back(number("texture rows", &e->texture.rows, 1, 1, 64));
     rows.push_back(choice("frames", &e->texture.frames, frame_modes));
-    rows.push_back(choice("blend", &e->blend, blends));
-    rows.push_back(choice("facing", &e->facing, facings));
+
+    rows.push_back(heading("Initial color"));
+    rows.push_back(text("Click a swatch to pick a color.").text_color(SUBTEXT).text_size(12));
+    color(rows, "color min", &e->color_min);
+    color(rows, "color max", &e->color_max);
 }
 
-static void affector_rows(Rows &rows, pp::EmitterDef *e)
+static void trail_rows(Rows &rows, pp::EmitterDef *e)
 {
-    for (size_t i = 0; i < e->affectors.size(); i++)
+    rows.push_back(heading("Ribbon trails"));
+    rows.push_back(text("Increase points to lengthen the ribbon. Zero disables trails.")
+            .text_size(12)
+            .text_color(SUBTEXT));
+    rows.push_back(number("trail points", &e->trail.length, 1, 0, 256)); // (a ribbon behind each)
+    if (e->trail.length)
     {
-        pp::AffectorDef         &a = e->affectors[i];
-        static const char *const names[] = { "Gravity", "Drag", "Color ramp", "Size ramp", "Wind",
-            "Turbulence", "Attractor", "Flocking", "Spin ramp", "Size by speed", "Color by speed",
-            "Limit speed", "Collide" };
-        static_assert(std::size(names) == std::variant_size_v<pp::AffectorDef>);
+        ramp(rows, "trail width", &e->trail.width, 1);
+        ramp(rows, "trail color", &e->trail.color, 1);
+    }
+}
+
+static void affector_rows(Rows &rows, pp::EmitterDef *e, size_t &selected)
+{
+    static const char *const names[] = { "Gravity", "Drag", "Color ramp", "Size ramp", "Wind",
+        "Turbulence", "Attractor", "Flocking", "Spin ramp", "Size by speed", "Color by speed",
+        "Limit speed", "Collide" };
+    static_assert(std::size(names) == std::variant_size_v<pp::AffectorDef>);
+    if (!e->affectors.empty())
+    {
+        selected = std::min(selected, e->affectors.size() - 1);
+        Element tabs = div().flex_row().flex_wrap().gap(5);
+        for (size_t n = 0; n < e->affectors.size(); n++)
+        {
+            tabs.child(tab(gp_fmt("%zu  %s", n + 1, names[e->affectors[n].index()]), n == selected)
+                    .on_click(
+                        [n](Panel &self, Ctx cx)
+                        {
+                            self.affector = n;
+                            self.to_top(cx);
+                        }));
+        }
+        rows.push_back(std::move(tabs));
+        size_t i = selected;
+        auto  &a = e->affectors[i];
         rows.push_back(div()
                 .flex_row()
                 .items_center()
@@ -1157,6 +1267,7 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e)
             rows.push_back(toggle("kill on hit", &c->kill));
         }
     }
+    rows.push_back(heading("Add affector"));
     // (a handler keeps only plain captures: the kind, not a def holding ramps)
     auto add = [e](const char *label, size_t kind)
     {
@@ -1168,6 +1279,8 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e)
                     pp::Attractor { }, pp::Flocking { }, pp::SpinRamp { }, pp::SizeBySpeed { },
                     pp::ColorBySpeed { }, pp::LimitSpeed { }, pp::Collide { } };
                 e->affectors.push_back(defaults[kind]);
+                self.affector = e->affectors.size() - 1;
+                self.to_top(cx);
                 self.changed(cx);
             });
     };
@@ -1386,21 +1499,26 @@ Element Panel::picker()
                 .text_color(SUBTEXT));
 }
 
-Element Panel::render(Ctx)
+void Panel::select_emitter(Ctx cx, size_t index)
 {
-    built_generation = generation; // (the handlers built now keep it, to check against)
-    pp::ParticleSystemDef &def = *edited();
-    selected = def.emitters.empty() ? 0 : std::min(selected, def.emitters.size() - 1);
-    Rows rows;
+    selected = index;
+    affector = 0;
+    gp_text_input_set_text(cx.raw(), texture_input, "");
+    to_top(cx);
+}
 
-    rows.push_back(div()
-            .flex_row()
-            .gap(6)
-            .child(small_button(gp_fmt("Undo (%zu)", undo_steps.size()))
-                    .on_click([](Panel &self, Ctx cx) { self.undo(cx); }))
-            .child(small_button(gp_fmt("Redo (%zu)", redo_steps.size()))
-                    .on_click([](Panel &self, Ctx cx) { self.redo(cx); })));
-    rows.push_back(heading("File"));
+void Panel::to_top(Ctx cx)
+{
+    gp_scroll_to(cx.raw(), scroll, 0, 0);
+    cx.notify();
+}
+
+void Panel::file_rows(Rows &rows)
+{
+    rows.push_back(heading("Effect file"));
+    rows.push_back(text("Use Save as to keep an editable copy of an example.")
+            .text_color(SUBTEXT)
+            .text_size(12));
     rows.push_back(div().child(raw(gp_child_view(file_input))));
     rows.push_back(div()
             .flex_row()
@@ -1447,6 +1565,11 @@ Element Panel::render(Ctx)
                             }
                         });
                 })));
+}
+
+void Panel::preview_rows(Rows &rows)
+{
+    rows.push_back(heading("Preview mesh"));
     rows.push_back(div().child(raw(gp_child_view(mesh_input))));
     rows.push_back(div()
             .flex_row()
@@ -1473,14 +1596,8 @@ Element Panel::render(Ctx)
                                     }
                                 });
                         })));
-    if (!status.empty())
-    {
-        rows.push_back(
-            text(status.c_str()).text_size(12).text_color(status_is_error ? RED : SUBTEXT));
-    }
-
     rows.push_back(heading("Preview motion"));
-    rows.push_back(text("how the editor moves it, as a game would (toolbar: Still, Circle, Fly)")
+    rows.push_back(text("Select Still, Circle or Fly in the toolbar to preview movement.")
             .text_size(12)
             .text_color(SUBTEXT));
     rows.push_back(number("height", &ed->preview.height, 10, -1e4f, 1e4f));
@@ -1488,17 +1605,19 @@ Element Panel::render(Ctx)
     rows.push_back(number("circle turns/s", &ed->preview.turns, 0.05f, -10, 10));
     rows.push_back(number("fly speed", &ed->preview.speed, 20, 0, 1e5f));
     rows.push_back(number("fly distance", &ed->preview.distance, 50, 10, 1e5f));
+}
 
+void Panel::export_rows(Rows &rows)
+{
     rows.push_back(heading("Export"));
-    rows.push_back(
-        text("frames of it, held still, from the view's camera: a sheet (PNG and JSON) "
-             "or a GIF (on the background), or for Godot (the sheet and a SpriteFrames .tres)")
+    rows.push_back(text("Capture uses the current camera with motion held still. Sheets include "
+                        "PNG and JSON. GIFs use the background color.")
             .text_size(12)
             .text_color(SUBTEXT));
     pp::CaptureSettings &cs = ed->preview.capture;
     rows.push_back(number("width px", &cs.width, 16, 1, 4096));
     rows.push_back(number("height px", &cs.height, 16, 1, 4096));
-    rows.push_back(number("fps (a GIF: updates / s)", &cs.fps, 1, 1, 240));
+    rows.push_back(number("frames / second", &cs.fps, 1, 1, 240));
     rows.push_back(toggle("perfect loop", &cs.perfect_loop));
     if (!cs.perfect_loop) // (a perfect loop takes one round of a looping effect)
     {
@@ -1563,28 +1682,11 @@ Element Panel::render(Ctx)
                             self.export_scene(cx, c.paths[0]);
                         });
                 })));
+}
 
-    if (path.empty())
-    {
-        rows.push_back(heading("System"));
-    }
-    else
-    {
-        rows.push_back(div()
-                .flex_row()
-                .items_center()
-                .gap(8)
-                .child(heading(gp_fmt(
-                    path.back().death ? "On-death system, %zu down" : "Child system, %zu down",
-                    path.size())))
-                .child(small_button("< back").mt(10).on_click(
-                    [](Panel &self, Ctx cx)
-                    {
-                        self.selected = self.path.back().emitter;
-                        self.path.pop_back();
-                        cx.notify();
-                    })));
-    }
+void Panel::system_rows(Rows &rows, pp::ParticleSystemDef &def)
+{
+    rows.push_back(heading("Playback"));
     rows.push_back(number("duration", &def.duration, 0.5f, 0.05f, 1e4f));
     rows.push_back(toggle("loop", &def.loop));
     if (path.empty())
@@ -1600,7 +1702,8 @@ Element Panel::render(Ctx)
     { // a root effect's links (DESIGN.md, Chains)
         static const char *const whens[] = { "event", "end", "time" };
         rows.push_back(heading("Links"));
-        rows.push_back(text("what this effect starts, and when: it starts where this one is")
+        rows.push_back(
+            text("Start linked effects on an event, at a set time or when this effect ends.")
                 .text_size(12)
                 .text_color(SUBTEXT));
         for (size_t i = 0; i < def.links.size(); i++)
@@ -1684,43 +1787,42 @@ Element Panel::render(Ctx)
                             });
                     }));
     }
+}
 
-    rows.push_back(heading("Emitters"));
+void Panel::emitters(Rows &rows, pp::ParticleSystemDef &def)
+{
     Element tabs = div().flex_row().flex_wrap().gap(6);
     for (size_t i = 0; i < def.emitters.size(); i++)
     {
         bool on = i == selected;
-        tabs.child(div()
-                .px(10)
-                .py(2)
-                .rounded(4)
-                .bg(on ? ACCENT : SURFACE)
-                .hover_bg(on ? ACCENT : HOVER)
-                .cursor_pointer()
-                .on_click(
-                    [i](Panel &self, Ctx cx)
-                    {
-                        self.selected = i;
-                        cx.notify();
-                    })
-                .child(text(gp_fmt("%zu", i + 1))
-                        .text_size(13)
-                        .when(on, [](Element t) { return t.text_color(BASE); })));
+        tabs.child(
+            tab(gp_fmt("%zu  %s", i + 1, shapes[static_cast<int>(def.emitters[i].shape)]), on)
+                .on_click([i](Panel &self, Ctx cx) { self.select_emitter(cx, i); }));
     }
-    tabs.child(small_button("+").on_click(
+    tabs.child(small_button("+ Add").on_click(
         [](Panel &self, Ctx cx)
         {
             self.edited()->emitters.push_back({ });
-            self.selected = self.edited()->emitters.size() - 1;
+            self.select_emitter(cx, self.edited()->emitters.size() - 1);
             self.changed(cx);
         }));
     if (!def.emitters.empty())
     {
-        tabs.child(small_button("remove").on_click(
+        tabs.child(small_button("Duplicate")
+                .on_click(
+                    [](Panel &self, Ctx cx)
+                    {
+                        auto &es = self.edited()->emitters;
+                        es.push_back(es[self.selected]);
+                        self.select_emitter(cx, es.size() - 1);
+                        self.changed(cx);
+                    }));
+        tabs.child(small_button("Remove").on_click(
             [](Panel &self, Ctx cx)
             {
                 auto &es = self.edited()->emitters;
                 es.erase(es.begin() + static_cast<ptrdiff_t>(self.selected));
+                self.select_emitter(cx, self.selected);
                 if (self.path.empty())
                 {
                     // Live emitters are matched to the definition by index: after a removal in
@@ -1732,15 +1834,175 @@ Element Panel::render(Ctx)
                 self.changed(cx);
             }));
     }
+
     rows.push_back(std::move(tabs));
-    if (!def.emitters.empty())
+}
+
+Element Panel::render(Ctx)
+{
+    built_generation = generation;
+    pp::ParticleSystemDef &def = *edited();
+    selected = def.emitters.empty() ? 0 : std::min(selected, def.emitters.size() - 1);
+    Rows        rows, header;
+    std::string title
+        = ed->key == "(unsaved)" ? "Untitled" : std::filesystem::path(ed->key).stem().string();
+    if (modified())
     {
-        emitter_rows(rows, &def.emitters[selected], selected, texture_input);
-        rows.push_back(heading("Affectors"));
-        affector_rows(rows, &def.emitters[selected]);
+        title += " *";
+    }
+    header.push_back(div()
+            .flex_row()
+            .items_center()
+            .gap(6)
+            .child(text(title.c_str()).flex_1().font_bold().text_size(16))
+            .child(small_button(gp_fmt("Undo (%zu)", undo_steps.size()))
+                    .on_click([](Panel &self, Ctx cx) { self.undo(cx); }))
+            .child(small_button(gp_fmt("Redo (%zu)", redo_steps.size()))
+                    .on_click([](Panel &self, Ctx cx) { self.redo(cx); })));
+
+    Element pages = div().flex_row().gap(5);
+    auto    add_page = [&](const char *label, Page dest)
+    {
+        pages.child(tab(label, page == dest)
+                .on_click(
+                    [dest](Panel &self, Ctx cx)
+                    {
+                        self.page = dest;
+                        self.to_top(cx);
+                    }));
+    };
+    add_page("Emitters", Page::Emitters);
+    add_page("System", Page::System);
+    add_page("Preview", Page::Preview);
+    add_page("Export", Page::Export);
+    add_page("File", Page::File);
+    header.push_back(std::move(pages));
+    if (!pending_file.empty())
+    {
+        header.push_back(text(gp_fmt("Discard edits and open %s?",
+                                  std::filesystem::path(pending_file).filename().string().c_str()))
+                .text_size(13)
+                .text_color(RED));
+        header.push_back(div()
+                .flex_row()
+                .gap(6)
+                .child(small_button("Keep editing")
+                        .on_click(
+                            [](Panel &self, Ctx cx)
+                            {
+                                self.pending_file.clear();
+                                cx.notify();
+                            }))
+                .child(small_button("Discard and open")
+                        .on_click(
+                            [](Panel &self, Ctx cx)
+                            {
+                                std::string file = self.pending_file;
+                                self.load_effect(cx, file, true);
+                            })));
+    }
+    if (!status.empty()
+        && (status_is_error || page == Page::File || page == Page::Preview || page == Page::Export))
+    {
+        header.push_back(
+            text(status.c_str()).text_size(12).text_color(status_is_error ? RED : SUBTEXT));
+    }
+    if (!path.empty() && (page == Page::System || page == Page::Emitters))
+    {
+        header.push_back(div()
+                .flex_row()
+                .items_center()
+                .gap(8)
+                .child(heading(gp_fmt(
+                    path.back().death ? "On-death system, %zu down" : "Child system, %zu down",
+                    path.size())))
+                .child(small_button("< back").mt(10).on_click(
+                    [](Panel &self, Ctx cx)
+                    {
+                        self.select_emitter(cx, self.path.back().emitter);
+                        self.path.pop_back();
+                    })));
     }
 
-    Element list = div().w(400).h_full().flex_col().gap(4).pr(8).overflow_y_scroll().children(rows);
+    switch (page)
+    {
+    case Page::File:
+        file_rows(rows);
+        break;
+    case Page::Preview:
+        preview_rows(rows);
+        break;
+    case Page::Export:
+        export_rows(rows);
+        break;
+    case Page::System:
+        system_rows(rows, def);
+        break;
+    case Page::Emitters:
+        if (def.emitters.empty())
+        {
+            rows.push_back(heading("Add an emitter to start creating particles."));
+        }
+        emitters(rows, def);
+        if (!def.emitters.empty())
+        {
+            Element groups = div().flex_row().gap(5);
+            auto    add_group = [&](const char *label, Group dest)
+            {
+                groups.child(tab(label, group == dest)
+                        .on_click(
+                            [dest](Panel &self, Ctx cx)
+                            {
+                                self.group = dest;
+                                self.to_top(cx);
+                            }));
+            };
+            add_group("Spawn", Group::Spawn);
+            add_group("Motion", Group::Motion);
+            add_group("Style", Group::Style);
+            add_group("Trails", Group::Trails);
+            add_group("Affectors", Group::Affectors);
+            header.push_back(std::move(groups));
+            auto *e = &def.emitters[selected];
+            switch (group)
+            {
+            case Group::Spawn:
+                spawn_rows(rows, e, selected);
+                break;
+            case Group::Motion:
+                motion_rows(rows, e);
+                break;
+            case Group::Style:
+                style_rows(rows, e, selected, texture_input);
+                break;
+            case Group::Trails:
+                trail_rows(rows, e);
+                break;
+            case Group::Affectors:
+                rows.push_back(heading("Affectors"));
+                affector_rows(rows, e, affector);
+                break;
+            }
+        }
+        break;
+    }
+    Element list = div()
+                       .w(400)
+                       .h_full()
+                       .flex_col()
+                       .gap(10)
+                       .children(header)
+                       .child(div()
+                               .flex_1()
+                               .flex_col()
+                               .gap(5)
+                               .pr(10)
+                               .overflow_y_scroll()
+                               .track_scroll(scroll)
+                               .children(rows))
+                       .child(text("Drag values left or right to adjust   /   Ctrl+Z to undo")
+                               .text_color(SUBTEXT)
+                               .text_size(12));
     if (!picking || picking_generation != generation)
     {
         picking = nullptr;

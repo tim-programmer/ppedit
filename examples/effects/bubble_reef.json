@@ -1,0 +1,43 @@
+{
+  "duration": 6,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 4,
+  "emitters": [
+    {
+      "offset": [0, 0, 0],
+      "rate": 14,
+      "speed": [43, 89],
+      "life": [4, 6],
+      "size": [16, 48],
+      "texture": {"path": "../textures/ring.png"},
+      "shape": "circle",
+      "radius": 106,
+      "spread": 18,
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, 14, 0]},
+        {"type": "turbulence", "strength": 45, "frequency": 0.02},
+        {
+          "type": "color_ramp",
+          "ramp": [[0, [0.25, 0.94, 0.86, 0]], [0.2, [0.25, 0.94, 0.86, 0.85]], [1, [0.25, 0.94, 0.86, 0]]]
+        }
+      ]
+    },
+    {
+      "offset": [0, 0, 0],
+      "rate": 55,
+      "speed": [43, 89],
+      "life": [4, 6],
+      "size": [3, 13],
+      "texture": {"path": "../textures/ring.png"},
+      "shape": "circle",
+      "radius": 70,
+      "spread": 18,
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, 14, 0]},
+        {"type": "turbulence", "strength": 45, "frequency": 0.02},
+        {"type": "color_ramp", "ramp": [[0, [0.53, 0.63, 1, 0]], [0.2, [0.53, 0.63, 1, 1]], [1, [0.53, 0.63, 1, 0]]]}
+      ]
+    }
+  ]
+}

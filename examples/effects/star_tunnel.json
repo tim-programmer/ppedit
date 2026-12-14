@@ -1,0 +1,22 @@
+{
+  "duration": 6,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 2,
+  "flat": true,
+  "emitters": [
+    {
+      "offset": [0, 235, 0],
+      "rate": 320,
+      "speed": [50, 240],
+      "life": [1.15, 1.8],
+      "size": [3, 7],
+      "shape": "circle",
+      "radius": 15,
+      "surface": true,
+      "along_normal": true,
+      "trail": {"length": 16, "width": [[0, 1], [1, 0.08]]},
+      "affectors": [{"type": "color_ramp", "ramp": [[0, [0.4, 0.18, 1, 0]], [0.5, [0.25, 0.6, 1, 1]], [1, [1, 0.7, 1, 0]]]}]
+    }
+  ]
+}

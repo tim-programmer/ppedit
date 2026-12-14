@@ -25,6 +25,7 @@ struct Preview
     // The mesh file imported to fill its mesh slots, if any: loaded with the effect. (In memory as
     // given; in the .preview file relative to it.)
     std::string mesh;
+    bool        operator==(const Preview &) const = default;
 };
 
 // "dir/fire.json" -> "dir/fire.preview"

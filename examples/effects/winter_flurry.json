@@ -1,0 +1,46 @@
+{
+  "duration": 6,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 5,
+  "emitters": [
+    {
+      "offset": [0, 510, 0],
+      "rate": 120,
+      "speed": [70, 100],
+      "life": [5, 7],
+      "size": [3, 6],
+      "direction": [0, -1, 0],
+      "spread": 17,
+      "shape": "box",
+      "extent": [780, 10, 420],
+      "affectors": [
+        {"type": "turbulence", "strength": 48, "frequency": 0.014},
+        {"type": "wind", "velocity": [30, -90, 10], "strength": 0.35},
+        {
+          "type": "color_ramp",
+          "ramp": [[0, [0.73, 0.87, 1, 0]], [0.12, [0.73, 0.87, 1, 0.64]], [1, [0.73, 0.87, 1, 0]]]
+        }
+      ]
+    },
+    {
+      "offset": [0, 510, 0],
+      "rate": 25,
+      "speed": [90, 140],
+      "life": [5, 7],
+      "size": [9, 16],
+      "direction": [0, -1, 0],
+      "spread": 17,
+      "shape": "box",
+      "extent": [780, 10, 420],
+      "affectors": [
+        {"type": "turbulence", "strength": 65, "frequency": 0.014},
+        {"type": "wind", "velocity": [30, -90, 10], "strength": 0.35},
+        {
+          "type": "color_ramp",
+          "ramp": [[0, [0.73, 0.87, 1, 0]], [0.12, [0.73, 0.87, 1, 0.9]], [1, [0.73, 0.87, 1, 0]]]
+        }
+      ]
+    }
+  ]
+}

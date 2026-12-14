@@ -1,0 +1,33 @@
+{
+  "duration": 6,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 4,
+  "emitters": [
+    {
+      "offset": [0, 140, 0],
+      "rate": 46,
+      "speed": [8, 45],
+      "life": [3, 6],
+      "size": [8, 16],
+      "shape": "box",
+      "extent": [540, 210, 320],
+      "spread": 180,
+      "affectors": [
+        {"type": "turbulence", "strength": 40, "frequency": 0.02},
+        {"type": "flocking", "radius": 70, "separation": 40, "alignment": 1.2, "cohesion": 0.6, "max_neighbours": 6},
+        {"type": "limit_speed", "max": 66},
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [0.26, 1, 0.15, 0]],
+            [0.28, [0.9, 1, 0.3, 1]],
+            [0.5, [0.5, 1, 0.2, 0.14]],
+            [0.7, [1, 0.86, 0.13, 1]],
+            [1, [0.32, 1, 0.25, 0]]
+          ]
+        }
+      ]
+    }
+  ]
+}

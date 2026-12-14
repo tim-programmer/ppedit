@@ -21,6 +21,7 @@ struct CaptureSettings
     bool     perfect_loop = false; // a looping effect: one round of it, once it has settled
     bool     transparent = true;
     Color    background { 0.067f, 0.067f, 0.106f, 1 }; // when not transparent; a GIF's always
+    bool     operator==(const CaptureSettings &) const = default;
 };
 
 struct Captured

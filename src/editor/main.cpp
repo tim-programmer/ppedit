@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -400,6 +401,9 @@ void Editor::list_effects()
             fs::file_time_type newest = fs::last_write_time(f, e);
             if (lib.load(f.string(), err))
             {
+                const auto &def = *lib.find(pp::Library::key(l.path));
+                l.duration = def.duration;
+                l.loop = def.loop;
                 for (const std::string &k : lib.keys())
                 {
                     newest = std::max(newest, fs::last_write_time(k, e));
@@ -415,8 +419,7 @@ void Editor::list_effects()
     }
 }
 
-// One frame, partway in (its middle, or once it has settled, whichever is sooner), on the
-// viewport's background, from the editor's first camera.
+// Sample one-shots early, while short bursts are still visible.
 void Editor::make_thumbnail(const gp_custom_frame *f)
 {
     constexpr uint32_t SIZE = 128;
@@ -440,6 +443,12 @@ void Editor::make_thumbnail(const gp_custom_frame *f)
         s.seconds = 1 / s.fps; // (one frame)
         s.transparent = false;
         s.start = std::min({ d.duration * 0.5f, pp::settle_time(d), 2.f });
+        if (!d.loop && !d.emitters.empty())
+        {
+            auto first = std::min_element(d.emitters.begin(), d.emitters.end(),
+                [](const auto &a, const auto &b) { return a.start_delay < b.start_delay; });
+            s.start = std::min(s.start, first->start_delay + 0.45f);
+        }
         pp::Camera   cam = d.flat ? pp::flat_camera(0, 0, SIZE / 700.f, SIZE, SIZE)
                                   : pp::orbit_camera(0.5f, 0.35f, 650, 1);
         pp::Captured c;
@@ -478,7 +487,11 @@ static void view_press(void *self, gp_ctx *, const gp_mouse_event *ev, void *)
 static void view_drag(void *self, gp_ctx *, const gp_mouse_event *ev, void *)
 {
     Editor &ed = *static_cast<Editor *>(self);
-    float   dx = ev->position.x - ed.last.x, dy = ev->position.y - ed.last.y;
+    if (ed.browsing)
+    {
+        return;
+    }
+    float dx = ev->position.x - ed.last.x, dy = ev->position.y - ed.last.y;
     if (ed.flat)
     { // pan: the scene follows the pointer
         ed.pan_x -= dx / ed.zoom;
@@ -495,6 +508,10 @@ static void view_drag(void *self, gp_ctx *, const gp_mouse_event *ev, void *)
 static void view_wheel(void *self, gp_ctx *, const gp_wheel_event *ev, void *)
 {
     Editor &ed = *static_cast<Editor *>(self);
+    if (ed.browsing)
+    {
+        return;
+    }
     if (ed.flat)
     {
         ed.zoom = std::fmin(50.f, std::fmax(0.02f, ed.zoom * std::exp(-ev->dy * 0.002f)));
@@ -711,6 +728,8 @@ Element Editor::render(Ctx)
                 [m](Editor &self, Ctx cx)
                 {
                     self.preview.motion = m;
+                    gp_ctx pc = gp_ctx_for(self.app, self.panel);
+                    gp_notify(&pc);
                     self.start_motion();
                     cx.notify();
                 })
@@ -773,6 +792,7 @@ Element Editor::render(Ctx)
                            .child(div().w(SLIDER_W * at).h(10).rounded(5).bg(ACCENT));
     // two rows: playing it and how it is seen; then where in it, its events, and how it is doing
     auto top = div()
+                   .flex_wrap()
                    .flex_row()
                    .items_center()
                    .gap(8)
@@ -784,6 +804,24 @@ Element Editor::render(Ctx)
                    .child(div().w(12))
                    .child(view_button("2D", flat, true))
                    .child(view_button("3D", !flat, false))
+                   .child(div()
+                           .px(10)
+                           .py(5)
+                           .rounded(6)
+                           .bg(SURFACE)
+                           .hover_bg(HOVER)
+                           .cursor_pointer()
+                           .on_click(
+                               [](Editor &self, Ctx cx)
+                               {
+                                   self.pan_x = self.pan_y = 0;
+                                   self.zoom = 1;
+                                   self.yaw = 0.5f;
+                                   self.pitch = 0.35f;
+                                   self.distance = 650;
+                                   cx.notify();
+                               })
+                           .child(text("Reset view").text_size(13)))
                    .child(div().w(12))
                    .child(motion_button("Still", Preview::Motion::Still))
                    .child(motion_button("Circle", Preview::Motion::Circle))
@@ -806,8 +844,9 @@ Element Editor::render(Ctx)
                                    }
                                    cx.notify();
                                })
-                           .child(text("Browse").text_size(13).when(
-                               browsing, [](Element t) { return t.text_color(BASE); })));
+                           .child(text(browsing ? "Close library" : "Library")
+                                   .text_size(13)
+                                   .when(browsing, [](Element t) { return t.text_color(BASE); })));
     auto toolbar
         = div()
               .flex_col()
@@ -817,6 +856,7 @@ Element Editor::render(Ctx)
                       .flex_row()
                       .items_center()
                       .gap(8)
+                      .flex_wrap()
                       .child(time_slider)
                       .child(div()
                               .px(10)
@@ -855,6 +895,41 @@ Element Editor::render(Ctx)
     // the browser, over the viewport: the examples, then the effects folder
     auto make_browser = [&]
     {
+        Element filters = div().flex_row().flex_wrap().items_center().gap(6).child(
+            div().w(210).child(raw(gp_child_view(search_input))));
+        auto add_filter = [&](const char *label, Filter value)
+        {
+            bool active = filter == value;
+            filters.child(div()
+                    .px(10)
+                    .py(5)
+                    .rounded(5)
+                    .bg(active ? ACCENT : SURFACE)
+                    .hover_bg(active ? ACCENT : HOVER)
+                    .cursor_pointer()
+                    .on_click(
+                        [value](Editor &self, Ctx cx)
+                        {
+                            self.filter = value;
+                            gp_scroll_to(cx.raw(), self.browser_scroll, 0, 0);
+                            cx.notify();
+                        })
+                    .child(text(label).text_size(13).text_color(active ? BASE : TEXT)));
+        };
+        add_filter("All", Filter::All);
+        add_filter("Loops", Filter::Loops);
+        add_filter("One-shots", Filter::OneShots);
+        add_filter("My effects", Filter::Mine);
+        auto normalize = [](std::string str)
+        {
+            for (char &ch : str)
+            {
+                ch = ch == '_' ? ' '
+                               : static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            return str;
+        };
+        std::string          query = normalize(gp_text_input_text(app, search_input));
         std::vector<Element> sections;
         for (bool examples : { true, false })
         {
@@ -862,7 +937,10 @@ Element Editor::render(Ctx)
             for (size_t i = 0; i < listed.size(); i++)
             {
                 const Listed &l = listed[i];
-                if (l.example != examples)
+                if (l.example != examples || (filter == Filter::Mine && examples)
+                    || (filter == Filter::Loops && !l.loop)
+                    || (filter == Filter::OneShots && l.loop)
+                    || normalize(l.name).find(query) == std::string::npos)
                 {
                     continue;
                 }
@@ -893,14 +971,31 @@ Element Editor::render(Ctx)
                                 cx.notify();
                             })
                         .child(std::move(pic))
-                        .child(text(l.name.c_str()).text_size(12)));
+                        .child(text(l.name.c_str()).text_size(13).font_bold())
+                        .child(text(l.duration > 0
+                                ? gp_fmt("%s   %g s", l.loop ? "Loop" : "One-shot", l.duration)
+                                : "Unavailable")
+                                .text_size(11)
+                                .text_color(SUBTEXT)));
+            }
+            if (cells.empty())
+            {
+                continue;
             }
             sections.push_back(
-                text(examples ? "Examples" : gp_fmt("Your effects (%s)", effects_folder.c_str()))
-                    .text_size(14)
+                text(gp_fmt("%s  /  %zu", examples ? "Examples" : "My effects", cells.size()))
+                    .text_size(15)
+                    .font_bold()
+                    .text_color(ACCENT));
+            sections.push_back(div().flex_row().flex_wrap().gap(8).children(cells));
+        }
+        if (sections.empty())
+        {
+            sections.push_back(text(filter == Filter::Mine && query.empty()
+                    ? gp_fmt("Save an effect in %s to see it here.", effects_folder.c_str())
+                    : "No matches. Try a different name or filter.")
+                    .text_size(13)
                     .text_color(SUBTEXT));
-            sections.push_back(cells.empty() ? text("none yet").text_size(12).text_color(SUBTEXT)
-                                             : div().flex_row().flex_wrap().gap(8).children(cells));
         }
         return div()
             .absolute()
@@ -913,8 +1008,14 @@ Element Editor::render(Ctx)
             .gap(8)
             .rounded(8)
             .bg(BASE)
-            .overflow_y_scroll()
-            .children(sections);
+            .child(std::move(filters))
+            .child(div()
+                    .flex_1()
+                    .flex_col()
+                    .gap(10)
+                    .overflow_y_scroll()
+                    .track_scroll(browser_scroll)
+                    .children(sections));
     };
     auto viewport
         = gpuic::custom(custom)
@@ -923,6 +1024,13 @@ Element Editor::render(Ctx)
               .on_mouse_down(view_press)
               .on_drag(view_drag)
               .on_wheel(view_wheel)
+              .child(text(
+                  flat ? "Drag to pan   /   Scroll to zoom" : "Drag to orbit   /   Scroll to zoom")
+                      .absolute()
+                      .left(14)
+                      .top(12)
+                      .text_size(12)
+                      .text_color(SUBTEXT))
               .when(browsing, [&](Element v) { return std::move(v).child(make_browser()); });
     return div()
         .size_full()
@@ -987,7 +1095,20 @@ int main()
             path.text = "effect.json";
             path.placeholder = "file path";
             path.font_size = 13;
+            gp_text_input_options search { };
+            search.owner = view.id;
+            search.placeholder = "Search effects";
+            search.max_bytes = 128;
+            search.font_size = 13;
+            search.on_change = [](void *self, gp_ctx *cx, gp_entity, void *)
+            {
+                gp_scroll_to(cx, static_cast<Editor *>(self)->browser_scroll, 0, 0);
+                Ctx(cx).notify();
+            };
+            ed->search_input = gp_text_input_new(app, &search);
+            ed->browser_scroll = gp_scroll_new(app);
             Panel p;
+            p.scroll = gp_scroll_new(app);
             p.ed = ed;
             p.file_input = gp_text_input_new(app, &path);
             path.text = "";

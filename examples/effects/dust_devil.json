@@ -1,0 +1,48 @@
+{
+  "duration": 6,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 3,
+  "emitters": [
+    {
+      "offset": [0, 0, 0],
+      "rate": 120,
+      "speed": [85, 116],
+      "life": [2.6, 3.9],
+      "size": [1, 1],
+      "shape": "circle",
+      "radius": 36,
+      "spread": 26,
+      "texture": {"path": "../textures/smoke.png"},
+      "blend": "alpha",
+      "rotation": [-180, 180],
+      "spin": [-45, 45],
+      "affectors": [
+        {"type": "attractor", "point": [0, 170, 0], "strength": 380000, "min_distance": 50},
+        {"type": "turbulence", "strength": 62, "frequency": 0.02},
+        {"type": "size_ramp", "ramp": [[0, 28], [1, 155]]},
+        {
+          "type": "color_ramp",
+          "ramp": [[0, [0.83, 0.56, 0.29, 0]], [0.2, [0.83, 0.56, 0.29, 0.43]], [1, [0.83, 0.56, 0.29, 0]]]
+        }
+      ]
+    },
+    {
+      "offset": [0, 0, 0],
+      "rate": 104,
+      "speed": [100, 166],
+      "life": [2, 3],
+      "size": [3, 6],
+      "shape": "circle",
+      "radius": 55,
+      "spread": 22,
+      "affectors": [
+        {"type": "turbulence", "strength": 90, "frequency": 0.02},
+        {
+          "type": "color_ramp",
+          "ramp": [[0, [1, 0.68, 0.25, 0]], [0.2, [1, 0.68, 0.25, 0.82]], [1, [1, 0.68, 0.25, 0]]]
+        }
+      ]
+    }
+  ]
+}

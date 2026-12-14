@@ -106,12 +106,22 @@ struct Editor
     struct Listed
     {
         std::string path, name;
-        bool        example = false;
+        bool        example = false, loop = false;
+        float       duration = 0;
         gp_image    thumb { };     // {0, 0}: none yet
         bool        tried = false; // a thumbnail was loaded or made (or could not be)
     };
-    gp_app             *app = nullptr;
-    bool                browsing = false;
+    gp_app   *app = nullptr;
+    bool      browsing = false;
+    gp_entity search_input { };
+    gp_scroll browser_scroll { };
+    enum class Filter
+    {
+        All,
+        Loops,
+        OneShots,
+        Mine
+    } filter = Filter::All;
     std::vector<Listed> listed;
     void                list_effects(); // the folders again, with the thumbnails cached up to date
     void make_thumbnail(const gp_custom_frame *f); // the next missing one (GL is current)
@@ -127,7 +137,32 @@ struct Editor
 // The definition, as rows of fields; built again only when something in it changes.
 struct Panel
 {
-    Editor   *ed = nullptr;
+    Editor *ed = nullptr;
+    enum class Page
+    {
+        Emitters,
+        System,
+        Preview,
+        Export,
+        File
+    } page = Page::Emitters;
+    enum class Group
+    {
+        Spawn,
+        Motion,
+        Style,
+        Trails,
+        Affectors
+    } group = Group::Spawn;
+    size_t    affector = 0;
+    gp_scroll scroll { };
+    void      select_emitter(gpuic::Ctx cx, size_t index);
+    void      to_top(gpuic::Ctx cx);
+    void      file_rows(std::vector<gpuic::Element> &rows);
+    void      preview_rows(std::vector<gpuic::Element> &rows);
+    void      export_rows(std::vector<gpuic::Element> &rows);
+    void      system_rows(std::vector<gpuic::Element> &rows, pp::ParticleSystemDef &def);
+    void      emitters(std::vector<gpuic::Element> &rows, pp::ParticleSystemDef &def);
     gp_entity file_input { };    // the file path's text input
     gp_entity mesh_input { };    // the mesh file's
     gp_entity texture_input { }; // a texture's, for the emitter shown
@@ -147,9 +182,12 @@ struct Panel
     // one. `committed` is the definition as of the last step, to tell a real change from none.
     std::vector<pp::ParticleSystemDef> undo_steps, redo_steps;
     std::string                        committed; // (as JSON)
-    bool                               scrubbing = false, scrub_stepped = false;
-    gp_point                           drag_from { }; // a ramp stop's drag: where it began
-    float                              drag_at = 0, drag_value = 0;
+    std::string                        saved, pending_file;
+    Preview                            saved_preview;
+    bool     modified() const { return committed != saved || ed->preview != saved_preview; }
+    bool     scrubbing = false, scrub_stepped = false;
+    gp_point drag_from { }; // a ramp stop's drag: where it began
+    float    drag_at = 0, drag_value = 0;
     // Bumped whenever the definition is replaced (undo, redo, load). A pressed element keeps its
     // handlers until release, and they point into the definition: a drag built in an older
     // generation must stop writing.
@@ -185,7 +223,7 @@ struct Panel
     // the emitter again: a dialog may answer after the definition changed (nothing, if it is gone).
     void save_effect(gpuic::Ctx cx, const std::string &file);
     void show_file(gpuic::Ctx cx, const std::filesystem::path &p); // in the file name box
-    void load_effect(gpuic::Ctx cx, const std::string &file);
+    void load_effect(gpuic::Ctx cx, const std::string &file, bool discard = false);
     void import(gpuic::Ctx cx, const std::string &file);
     void add_link(gpuic::Ctx cx, const std::string &file); // an end link to that effect
     void set_texture(
