@@ -1,0 +1,113 @@
+{
+  "title": "Meteor Slam",
+  "description": "Cataclysmic volcanic impact with magma plumes, vortex-lifted ash embers, and twin shockwave rings.",
+  "category": "Explosions",
+  "scale": "XL",
+  "tags": ["explosion", "meteor", "magma", "vortex", "hybrid"],
+  "duration": 2.6,
+  "loop": false,
+  "step": 0.025,
+  "emitters": [
+    {
+      "name": "Crater Shockwaves",
+      "offset": [0, 10, 0],
+      "rate": 0,
+      "bursts": [{"time": 0, "count": 1}, {"time": 0.1, "count": 1}],
+      "speed": [0, 0],
+      "life": [0.65, 0.8],
+      "size": [60, 60],
+      "facing": "flat",
+      "sprite": "ring",
+      "intensity": 2.8,
+      "affectors": [
+        {"type": "size_ramp", "ramp": {"smooth": true, "stops": [[0, 45], [0.45, 360], [1, 560]]}},
+        {"type": "color_ramp", "ramp": [[0, [1, 0.96, 0.72, 1]], [0.35, [1, 0.42, 0.06, 0.9]], [1, [0.7, 0.08, 0.02, 0]]]}
+      ]
+    },
+    {
+      "name": "Magma Column",
+      "offset": [0, 20, 0],
+      "shape": "circle",
+      "radius": 65,
+      "rate": 0,
+      "bursts": [{"time": 0, "count": 72}, {"time": 0.15, "count": 34}],
+      "direction": [0, 1, 0],
+      "speed": [130, 310],
+      "spread": 52,
+      "life": [1.2, 2.3],
+      "size": [75, 130],
+      "rotation": [-180, 180],
+      "spin": [-60, 60],
+      "sprite": "smoke",
+      "blend": "hybrid",
+      "intensity": 2.4,
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, 50, 0]},
+        {"type": "drag", "amount": 1.6},
+        {"type": "turbulence", "strength": 110, "frequency": 0.015, "octaves": 3, "speed": 1.2},
+        {"type": "size_ramp", "multiply": true, "ramp": {"smooth": true, "stops": [[0, 0.5], [0.4, 1.25], [1, 2.0]]}},
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [1, 0.95, 0.65, 0.98]],
+            [0.2, [1, 0.38, 0.04, 0.92]],
+            [0.45, [0.55, 0.12, 0.04, 0.75]],
+            [0.72, [0.16, 0.13, 0.14, 0.55]],
+            [1, [0.09, 0.09, 0.1, 0]]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Swirling Cinder Trails",
+      "offset": [0, 25, 0],
+      "shape": "circle",
+      "radius": 90,
+      "rate": 0,
+      "bursts": [{"time": 0.02, "count": 68}],
+      "direction": [0, 1, 0],
+      "speed": [220, 440],
+      "spread": 62,
+      "life": [1.1, 2.1],
+      "size": [5, 10],
+      "sprite": "spark",
+      "intensity": 2.7,
+      "trail": {
+        "length": 8,
+        "min_distance": 6,
+        "width": [[0, 1.0], [1, 0.1]],
+        "color": [[0, [1, 0.85, 0.35, 0.95]], [0.5, [1, 0.32, 0.04, 0.7]], [1, [0.6, 0.05, 0, 0]]]
+      },
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, -320, 0]},
+        {"type": "vortex", "point": [0, 150, 0], "axis": [0, 1, 0], "strength": 280, "pull": 25, "min_distance": 80},
+        {"type": "collide", "point": [0, 0, 0], "normal": [0, 1, 0], "bounce": 0.45, "friction": 0.3},
+        {"type": "color_ramp", "ramp": [[0, [1, 0.95, 0.7, 1]], [0.5, [1, 0.42, 0.06, 0.95]], [1, [0.7, 0.08, 0.02, 0]]]}
+      ]
+    },
+    {
+      "name": "Molten Boulders",
+      "offset": [0, 24, 0],
+      "shape": "circle",
+      "radius": 50,
+      "rate": 0,
+      "bursts": [{"time": 0.02, "count": 36}],
+      "direction": [0, 1, 0],
+      "speed": [260, 520],
+      "spread": 58,
+      "life": [1.0, 1.8],
+      "size": [14, 28],
+      "rotation": [-180, 180],
+      "spin": [-480, 480],
+      "texture": {"path": "../textures/shard.png", "columns": 2, "rows": 2, "frames": "random"},
+      "color_min": [1, 0.32, 0.04, 1],
+      "color_max": [1, 0.75, 0.18, 1],
+      "intensity": 2.0,
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, -680, 0]},
+        {"type": "collide", "point": [0, 0, 0], "normal": [0, 1, 0], "bounce": 0.35, "friction": 0.55},
+        {"type": "color_ramp", "multiply": true, "ramp": [[0, [1, 1, 1, 1]], [0.6, [0.85, 0.45, 0.25, 0.95]], [1, [0.3, 0.15, 0.12, 0]]]}
+      ]
+    }
+  ]
+}

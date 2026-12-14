@@ -1,0 +1,103 @@
+{
+  "title": "Healing Pillar",
+  "description": "Radiant emerald-gold sanctuary column with spiraling vortex ribbons, drifting petals, and glowing glints.",
+  "category": "Magic",
+  "scale": "L",
+  "tags": ["healing", "magic", "vortex", "petals", "loop"],
+  "duration": 5,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 1.8,
+  "emitters": [
+    {
+      "name": "Sanctuary Ground Ring",
+      "offset": [0, 6, 0],
+      "rate": 1.8,
+      "speed": [0, 0],
+      "life": [1.6, 1.6],
+      "size": [180, 180],
+      "facing": "flat",
+      "sprite": "ring",
+      "intensity": 2.0,
+      "affectors": [
+        {"type": "size_ramp", "ramp": {"smooth": true, "stops": [[0, 140], [1, 230]]}},
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [0.45, 1, 0.65, 0]],
+            [0.25, [0.45, 1, 0.65, 0.8]],
+            [0.75, [1, 0.92, 0.45, 0.55]],
+            [1, [1, 0.85, 0.3, 0]]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Spiraling Light Ribbons",
+      "offset": [0, 12, 0],
+      "shape": "circle",
+      "radius": 82,
+      "surface": true,
+      "rate": 20,
+      "direction": [0, 1, 0],
+      "speed": [105, 150],
+      "spread": 8,
+      "life": [1.5, 2.2],
+      "size": [6, 10],
+      "sprite": "glow",
+      "intensity": 2.1,
+      "trail": {
+        "length": 14,
+        "min_distance": 6,
+        "width": {"smooth": true, "stops": [[0, 1.0], [1, 0.05]]},
+        "color": [[0, [0.85, 1, 0.72, 0.9]], [0.5, [0.3, 0.96, 0.58, 0.6]], [1, [0.1, 0.7, 0.4, 0]]]
+      },
+      "affectors": [
+        {"type": "vortex", "point": [0, 120, 0], "axis": [0, 1, 0], "strength": 340, "pull": 85, "min_distance": 65},
+        {"type": "limit_speed", "max": 220},
+        {"type": "color_ramp", "ramp": [[0, [0.7, 1, 0.75, 0]], [0.2, [0.55, 1, 0.68, 1]], [0.8, [1, 0.94, 0.52, 0.8]], [1, [1, 0.9, 0.4, 0]]]}
+      ]
+    },
+    {
+      "name": "Golden Petals",
+      "offset": [0, 20, 0],
+      "shape": "circle",
+      "radius": 88,
+      "rate": 32,
+      "direction": [0, 1, 0],
+      "speed": [65, 125],
+      "spread": 18,
+      "life": [1.6, 2.6],
+      "size": [10, 18],
+      "rotation": [-180, 180],
+      "spin": [-160, 160],
+      "texture": {"path": "../textures/petal.png"},
+      "color_min": [0.45, 1, 0.65, 0.9],
+      "color_max": [1, 0.94, 0.52, 0.95],
+      "intensity": 1.65,
+      "affectors": [
+        {"type": "vortex", "point": [0, 130, 0], "axis": [0, 1, 0], "strength": 180, "pull": 30, "min_distance": 70},
+        {"type": "turbulence", "strength": 40, "frequency": 0.02, "octaves": 2},
+        {"type": "color_ramp", "multiply": true, "ramp": [[0, [1, 1, 1, 0]], [0.2, [1, 1, 1, 1]], [0.8, [1, 1, 1, 0.9]], [1, [1, 1, 1, 0]]]}
+      ]
+    },
+    {
+      "name": "Rising Sparkles",
+      "offset": [0, 15, 0],
+      "shape": "circle",
+      "radius": 68,
+      "rate": 75,
+      "direction": [0, 1, 0],
+      "speed": [85, 185],
+      "spread": 12,
+      "life": [0.9, 1.8],
+      "size": [10, 22],
+      "sprite": "star",
+      "intensity": 2.4,
+      "affectors": [
+        {"type": "vortex", "point": [0, 140, 0], "axis": [0, 1, 0], "strength": 120, "pull": 20, "min_distance": 60},
+        {"type": "color_ramp", "ramp": [[0, [0.95, 1, 0.82, 0]], [0.25, [0.75, 1, 0.72, 1]], [0.75, [1, 0.95, 0.55, 0.85]], [1, [1, 0.9, 0.35, 0]]]}
+      ]
+    }
+  ]
+}

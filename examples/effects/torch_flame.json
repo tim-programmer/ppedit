@@ -1,0 +1,94 @@
+{
+  "title": "Torch Flame",
+  "description": "Compact wall-sconce torch combining animated cross-faded flame flipbooks, hybrid fire-to-smoke, and swirling sparks.",
+  "category": "Nature",
+  "scale": "S",
+  "tags": ["fire", "torch", "hybrid", "flipbook", "loop"],
+  "duration": 4,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 1.5,
+  "emitters": [
+    {
+      "name": "Torch Flame Core",
+      "offset": [0, 85, 0],
+      "shape": "circle",
+      "radius": 14,
+      "rate": 95,
+      "direction": [0, 1, 0],
+      "speed": [65, 130],
+      "spread": 12,
+      "life": [0.42, 0.82],
+      "size": [36, 56],
+      "texture": {"path": "../textures/flame.png", "columns": 4, "rows": 4, "frames": "over_life"},
+      "intensity": 1.85,
+      "affectors": [
+        {"type": "turbulence", "strength": 55, "frequency": 0.03, "octaves": 2, "speed": 1.4},
+        {"type": "size_ramp", "multiply": true, "ramp": {"smooth": true, "stops": [[0, 0.75], [0.4, 1.05], [1, 0.35]]}},
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [1, 0.96, 0.65, 0.65]],
+            [0.35, [1, 0.48, 0.06, 0.55]],
+            [0.75, [0.95, 0.14, 0.01, 0.35]],
+            [1, [0.5, 0.02, 0, 0]]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Hybrid Heat Plume",
+      "offset": [0, 108, 0],
+      "shape": "circle",
+      "radius": 12,
+      "rate": 24,
+      "direction": [0, 1, 0],
+      "speed": [55, 95],
+      "spread": 16,
+      "life": [1.1, 1.9],
+      "size": [28, 52],
+      "rotation": [-180, 180],
+      "spin": [-55, 55],
+      "sprite": "smoke",
+      "blend": "hybrid",
+      "intensity": 1.4,
+      "affectors": [
+        {"type": "turbulence", "strength": 48, "frequency": 0.025, "octaves": 3, "speed": 1.0},
+        {"type": "size_ramp", "multiply": true, "ramp": {"smooth": true, "stops": [[0, 0.65], [1, 2.2]]}},
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [1, 0.62, 0.14, 0]],
+            [0.18, [0.95, 0.38, 0.06, 0.52]],
+            [0.48, [0.22, 0.19, 0.21, 0.42]],
+            [1, [0.12, 0.12, 0.14, 0]]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Rising Sparks",
+      "offset": [0, 92, 0],
+      "shape": "circle",
+      "radius": 14,
+      "rate": 24,
+      "direction": [0, 1, 0],
+      "speed": [85, 165],
+      "spread": 24,
+      "life": [0.7, 1.4],
+      "size": [3, 5],
+      "sprite": "spark",
+      "intensity": 2.4,
+      "trail": {
+        "length": 5,
+        "min_distance": 4,
+        "width": [[0, 1.0], [1, 0.1]],
+        "color": [[0, [1, 0.85, 0.3, 0.9]], [1, [1, 0.25, 0.02, 0]]]
+      },
+      "affectors": [
+        {"type": "turbulence", "strength": 135, "frequency": 0.032, "octaves": 2, "speed": 1.5},
+        {"type": "color_ramp", "ramp": [[0, [1, 0.92, 0.55, 1]], [0.5, [1, 0.45, 0.06, 0.9]], [1, [0.7, 0.1, 0, 0]]]}
+      ]
+    }
+  ]
+}

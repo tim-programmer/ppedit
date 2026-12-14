@@ -1,0 +1,68 @@
+{
+  "title": "Cherry Blossoms",
+  "description": "Drifting sakura petals with per-particle tint variation, gentle crosswind, curl turbulence, and floor settling.",
+  "category": "Nature",
+  "scale": "L",
+  "tags": ["nature", "petals", "wind", "turbulence", "loop"],
+  "duration": 6,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 3,
+  "emitters": [
+    {
+      "name": "Sakura Petals",
+      "offset": [-80, 260, 0],
+      "shape": "box",
+      "extent": [280, 70, 260],
+      "rate": 46,
+      "direction": [0.35, -1, 0.1],
+      "speed": [25, 65],
+      "spread": 32,
+      "life": [3.5, 5.5],
+      "size": [14, 24],
+      "rotation": [-180, 180],
+      "spin": [-140, 140],
+      "texture": {"path": "../textures/petal.png"},
+      "blend": "alpha",
+      "color_min": [1, 0.62, 0.78, 0.92],
+      "color_max": [1, 0.88, 0.94, 0.98],
+      "intensity": 1.15,
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, -28, 0]},
+        {"type": "wind", "velocity": [55, -18, 12], "strength": 0.8},
+        {"type": "turbulence", "strength": 52, "frequency": 0.015, "octaves": 2, "speed": 0.55},
+        {"type": "collide", "point": [0, 0, 0], "normal": [0, 1, 0], "bounce": 0.05, "friction": 0.85},
+        {
+          "type": "color_ramp",
+          "multiply": true,
+          "ramp": [[0, [1, 1, 1, 0]], [0.12, [1, 1, 1, 1]], [0.85, [1, 1, 1, 0.9]], [1, [1, 1, 1, 0]]]
+        }
+      ]
+    },
+    {
+      "name": "Warm Sun Motes",
+      "offset": [0, 145, 0],
+      "shape": "box",
+      "extent": [320, 220, 280],
+      "rate": 24,
+      "speed": [5, 18],
+      "spread": 180,
+      "life": [2.0, 3.8],
+      "size": [6, 12],
+      "sprite": "star",
+      "intensity": 1.85,
+      "affectors": [
+        {"type": "turbulence", "strength": 24, "frequency": 0.018, "octaves": 2, "speed": 0.4},
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [1, 0.92, 0.82, 0]],
+            [0.3, [1, 0.86, 0.92, 0.75]],
+            [0.7, [1, 0.95, 0.78, 0.65]],
+            [1, [1, 0.9, 0.82, 0]]
+          ]
+        }
+      ]
+    }
+  ]
+}

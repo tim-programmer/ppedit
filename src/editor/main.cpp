@@ -853,9 +853,9 @@ void Editor::make_thumbnail(const gp_custom_frame *f)
         {
             auto first = std::min_element(d.emitters.begin(), d.emitters.end(),
                 [](const auto &a, const auto &b) { return a.start_delay < b.start_delay; });
-            t = std::min(t, first->start_delay + 0.45f);
+            t = std::min(t, first->start_delay + std::clamp(d.duration * 0.22f, 0.14f, 0.35f));
         }
-        t = std::max(t, 0.2f);
+        t = std::max(t, 0.14f);
         pp::ContactRequest req;
         req.times = { t };
         req.yaws_deg = { 28.65f };

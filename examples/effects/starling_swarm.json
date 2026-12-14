@@ -1,0 +1,47 @@
+{
+  "title": "Starling Swarm",
+  "description": "Living flocking murmuration of luminous sprites weaving tapered ribbons around a gentle vortex.",
+  "category": "Nature",
+  "scale": "L",
+  "tags": ["flocking", "swarm", "trails", "vortex", "loop"],
+  "duration": 8,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 2.5,
+  "emitters": [
+    {
+      "name": "Murmuration Flock",
+      "offset": [0, 150, 0],
+      "shape": "sphere",
+      "radius": 95,
+      "rate": 32,
+      "max_particles": 180,
+      "speed": [90, 150],
+      "spread": 180,
+      "life": [4.5, 6.0],
+      "size": [5, 9],
+      "sprite": "glow",
+      "color_min": [0.45, 0.85, 1, 0.95],
+      "color_max": [1, 0.65, 0.35, 0.95],
+      "intensity": 1.85,
+      "trail": {
+        "length": 14,
+        "min_distance": 5,
+        "width": {"smooth": true, "stops": [[0, 1.0], [1, 0.06]]},
+        "color": [[0, [1, 1, 1, 0.9]], [0.55, [0.75, 0.9, 1, 0.45]], [1, [0.35, 0.5, 1, 0]]]
+      },
+      "affectors": [
+        {"type": "flocking", "radius": 62, "separation": 2200, "alignment": 2.2, "cohesion": 1.4, "max_neighbours": 10},
+        {"type": "attractor", "point": [0, 155, 0], "strength": 1800000, "min_distance": 75},
+        {"type": "vortex", "point": [0, 155, 0], "axis": [0.15, 1, 0.1], "strength": 190, "pull": 20, "min_distance": 85},
+        {"type": "turbulence", "strength": 65, "frequency": 0.014, "octaves": 2, "speed": 0.8},
+        {"type": "limit_speed", "max": 210},
+        {
+          "type": "color_ramp",
+          "multiply": true,
+          "ramp": [[0, [1, 1, 1, 0]], [0.1, [1, 1, 1, 1]], [0.88, [1, 1, 1, 1]], [1, [1, 1, 1, 0]]]
+        }
+      ]
+    }
+  ]
+}

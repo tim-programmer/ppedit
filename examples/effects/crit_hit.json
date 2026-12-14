@@ -1,0 +1,83 @@
+{
+  "title": "Critical Hit",
+  "description": "Punchy RPG critical strike burst with blinding HDR star flash, directional spark rays, and shockwave.",
+  "category": "Combat",
+  "scale": "S",
+  "tags": ["combat", "hit", "crit", "hdr", "star"],
+  "duration": 0.8,
+  "loop": false,
+  "step": 0.02,
+  "emitters": [
+    {
+      "name": "Starburst Flash",
+      "offset": [0, 120, 0],
+      "rate": 0,
+      "bursts": [{"time": 0, "count": 2}],
+      "speed": [0, 0],
+      "life": [0.24, 0.3],
+      "size": [150, 185],
+      "rotation": [-25, 25],
+      "spin": [-90, 90],
+      "texture": {"path": "../textures/star.png"},
+      "intensity": 3.2,
+      "affectors": [
+        {"type": "size_ramp", "multiply": true, "ramp": {"smooth": true, "stops": [[0, 0.35], [0.2, 1.25], [1, 0.55]]}},
+        {"type": "color_ramp", "ramp": [[0, [1, 1, 0.9, 1]], [0.4, [1, 0.78, 0.22, 0.95]], [1, [1, 0.3, 0.05, 0]]]}
+      ]
+    },
+    {
+      "name": "Impact Ring",
+      "offset": [0, 120, 0],
+      "rate": 0,
+      "bursts": [{"time": 0, "count": 1}],
+      "speed": [0, 0],
+      "life": [0.32, 0.32],
+      "size": [40, 40],
+      "sprite": "ring",
+      "intensity": 2.4,
+      "affectors": [
+        {"type": "size_ramp", "ramp": {"smooth": true, "stops": [[0, 28], [1, 220]]}},
+        {"type": "color_ramp", "ramp": [[0, [1, 0.95, 0.75, 1]], [0.5, [1, 0.6, 0.15, 0.75]], [1, [1, 0.2, 0.05, 0]]]}
+      ]
+    },
+    {
+      "name": "Velocity Rays",
+      "offset": [0, 120, 0],
+      "rate": 0,
+      "bursts": [{"time": 0, "count": 48}],
+      "speed": [260, 560],
+      "spread": 180,
+      "life": [0.2, 0.45],
+      "size": [5, 10],
+      "facing": "velocity",
+      "stretch": 0.16,
+      "sprite": "spark",
+      "intensity": 2.8,
+      "affectors": [
+        {"type": "drag", "amount": 4.2},
+        {"type": "color_ramp", "ramp": [[0, [1, 1, 0.92, 1]], [0.4, [1, 0.72, 0.18, 0.95]], [1, [1, 0.22, 0.04, 0]]]}
+      ]
+    },
+    {
+      "name": "Golden Chips",
+      "offset": [0, 120, 0],
+      "rate": 0,
+      "bursts": [{"time": 0.02, "count": 24}],
+      "speed": [140, 320],
+      "spread": 180,
+      "life": [0.35, 0.65],
+      "size": [9, 16],
+      "rotation": [-180, 180],
+      "spin": [-600, 600],
+      "texture": {"path": "../textures/shard.png", "columns": 2, "rows": 2, "frames": "random"},
+      "color_min": [1, 0.7, 0.18, 1],
+      "color_max": [1, 0.95, 0.65, 1],
+      "intensity": 2.0,
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, -520, 0]},
+        {"type": "drag", "amount": 1.2},
+        {"type": "color_ramp", "multiply": true, "ramp": [[0, [1, 1, 1, 1]], [0.65, [1, 0.8, 0.4, 0.9]], [1, [1, 0.3, 0.1, 0]]]}
+      ]
+    }
+  ]
+}

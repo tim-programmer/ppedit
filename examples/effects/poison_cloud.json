@@ -1,0 +1,100 @@
+{
+  "title": "Poison Cloud",
+  "description": "Swirling toxic miasma with 3-octave curl turbulence, hybrid smoke billows, and popping acid bubbles.",
+  "category": "Combat",
+  "scale": "M",
+  "tags": ["poison", "acid", "turbulence", "on_death", "hybrid", "loop"],
+  "duration": 5,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 2,
+  "emitters": [
+    {
+      "name": "Toxic Billows",
+      "offset": [0, 35, 0],
+      "shape": "circle",
+      "radius": 78,
+      "rate": 42,
+      "direction": [0, 1, 0],
+      "speed": [22, 55],
+      "spread": 32,
+      "life": [1.8, 3.0],
+      "size": [60, 115],
+      "rotation": [-180, 180],
+      "spin": [-35, 35],
+      "sprite": "smoke",
+      "blend": "hybrid",
+      "intensity": 1.25,
+      "affectors": [
+        {"type": "turbulence", "strength": 68, "frequency": 0.018, "octaves": 3, "speed": 0.9},
+        {"type": "drag", "amount": 0.8},
+        {"type": "size_ramp", "multiply": true, "ramp": {"smooth": true, "stops": [[0, 0.6], [0.5, 1.15], [1, 1.65]]}},
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [0.45, 1, 0.2, 0]],
+            [0.2, [0.42, 0.92, 0.16, 0.62]],
+            [0.65, [0.16, 0.48, 0.12, 0.42]],
+            [1, [0.08, 0.16, 0.1, 0]]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Acid Bubbles",
+      "offset": [0, 18, 0],
+      "shape": "circle",
+      "radius": 70,
+      "rate": 16,
+      "direction": [0, 1, 0],
+      "speed": [35, 80],
+      "spread": 18,
+      "life": [0.9, 1.8],
+      "size": [12, 24],
+      "sprite": "bubble",
+      "intensity": 1.8,
+      "affectors": [
+        {"type": "turbulence", "strength": 45, "frequency": 0.025, "octaves": 2},
+        {"type": "size_ramp", "multiply": true, "ramp": {"smooth": true, "stops": [[0, 0.35], [0.85, 1.15], [1, 1.35]]}},
+        {"type": "color_ramp", "ramp": [[0, [0.65, 1, 0.25, 0]], [0.2, [0.55, 1, 0.2, 0.9]], [0.9, [0.75, 1, 0.35, 0.95]], [1, [0.9, 1, 0.5, 0]]]}
+      ],
+      "on_death": {
+        "duration": 0.45,
+        "emitters": [
+          {
+            "name": "Bubble Pop",
+            "rate": 0,
+            "bursts": [{"time": 0, "count": 7}],
+            "speed": [45, 110],
+            "spread": 180,
+            "life": [0.22, 0.42],
+            "size": [4, 8],
+            "sprite": "glow",
+            "intensity": 2.0,
+            "affectors": [
+              {"type": "gravity", "acceleration": [0, -240, 0]},
+              {"type": "color_ramp", "ramp": [[0, [0.75, 1, 0.3, 1]], [1, [0.2, 0.7, 0.1, 0]]]}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Fume Spores",
+      "offset": [0, 40, 0],
+      "shape": "sphere",
+      "radius": 85,
+      "rate": 45,
+      "speed": [10, 35],
+      "spread": 180,
+      "life": [1.0, 2.0],
+      "size": [5, 10],
+      "sprite": "glow",
+      "intensity": 1.9,
+      "affectors": [
+        {"type": "turbulence", "strength": 75, "frequency": 0.022, "octaves": 3, "speed": 1.2},
+        {"type": "color_ramp", "ramp": [[0, [0.65, 1, 0.25, 0]], [0.3, [0.55, 1, 0.2, 0.85]], [1, [0.2, 0.6, 0.1, 0]]]}
+      ]
+    }
+  ]
+}

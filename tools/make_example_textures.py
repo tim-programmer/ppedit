@@ -113,9 +113,92 @@ def ring(n=256):
     return white(np.clip(a, 0, 1))
 
 
+def star(n=128):
+    """A crisp 4-point starburst with soft diagonal cross-glints and glowing core."""
+    y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n * 2.0 - 1.0
+    r = np.sqrt(x * x + y * y)
+    mask = np.clip((1.0 - r) / 0.22, 0, 1)
+    ax, ay = np.abs(x), np.abs(y)
+    main = np.exp(-ay * 16.0) * np.exp(-ax * 2.4) + np.exp(-ax * 16.0) * np.exp(-ay * 2.4)
+    dx, dy = np.abs(x + y) * 0.7071, np.abs(x - y) * 0.7071
+    diag = 0.45 * (np.exp(-dy * 18.0) * np.exp(-dx * 4.5) + np.exp(-dx * 18.0) * np.exp(-dy * 4.5))
+    core = np.exp(-r * r * 14.0)
+    return white(np.clip((core + main * 0.95 + diag) * mask, 0, 1))
+
+
+def petal(n=128):
+    """A soft organic blossom petal with a notched tip and subtle central crease."""
+    y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n * 2.0 - 1.0
+    # Teardrop/heart petal oriented vertically (stem at bottom y=+0.82, notched tip at y=-0.78)
+    v = (y + 0.78) / 1.60  # 0 at tip, 1 at base
+    width = 0.62 * np.maximum(np.sin(np.clip(v, 0, 1) * math.pi), 0.0) ** 0.72 * (1.0 - 0.22 * v)
+    notch = 0.16 * np.exp(-((x / 0.18) ** 2)) * np.exp(-((v / 0.16) ** 2))
+    inside_y = (v >= notch) & (v <= 1.0)
+    dx = np.abs(x) / np.maximum(width, 1e-4)
+    edge = np.clip((1.0 - dx) / 0.12, 0, 1) * np.clip((v - notch) / 0.08, 0, 1) * np.clip((1.0 - v) / 0.10, 0, 1)
+    edge = np.where(inside_y, edge, 0.0)
+    vein = 0.88 + 0.12 * np.exp(-((x / 0.12) ** 2)) - 0.08 * np.abs(x)
+    img = white(edge * vein).filter(ImageFilter.GaussianBlur(0.6))
+    return img
+
+
+def shard(n=128, columns=2, rows=2):
+    """A 2x2 atlas of four faceted crystal / ice / debris shards."""
+    s = 2
+    sheet = Image.new("RGBA", (n * columns, n * rows))
+    polys = [
+        [(0.50, 0.08), (0.76, 0.42), (0.58, 0.92), (0.28, 0.56)],
+        [(0.34, 0.10), (0.74, 0.28), (0.68, 0.88), (0.22, 0.66)],
+        [(0.52, 0.06), (0.82, 0.50), (0.46, 0.94), (0.24, 0.44)],
+        [(0.40, 0.12), (0.78, 0.38), (0.62, 0.86), (0.26, 0.72), (0.18, 0.34)],
+    ]
+    for i, poly in enumerate(polys):
+        cell = Image.new("L", (n * s, n * s), 0)
+        d = ImageDraw.Draw(cell)
+        pts = [(px * n * s, py * n * s) for px, py in poly]
+        d.polygon(pts, fill=245)
+        # Subtle brighter internal facet edge for crystalline readability.
+        cx = sum(p[0] for p in pts) / len(pts)
+        cy = sum(p[1] for p in pts) / len(pts)
+        for p in pts[:2]:
+            d.line([(cx, cy), p], fill=255, width=2 * s)
+        a = np.asarray(cell.resize((n, n), Image.LANCZOS).filter(ImageFilter.GaussianBlur(0.5)), np.float32) / 255
+        sheet.paste(white(a), ((i % columns) * n, (i // columns) * n))
+    return sheet
+
+
+def slash(n=256):
+    """A sweeping crescent sword-slash arc with sharp outer edge and wispy trail."""
+    y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n * 2.0 - 1.0
+    r = np.sqrt(x * x + y * y)
+    ang = np.arctan2(y, x)  # centered along +X (ang = 0)
+    # Taper thickness along angle [-1.75, +1.75] rad
+    arc_env = np.clip(1.0 - (np.abs(ang) / 1.75) ** 1.8, 0, 1)
+    outer = 0.88
+    inner = outer - 0.42 * arc_env
+    # Sharp leading edge near outer radius, feathered trailing fade toward inner radius
+    lead = np.clip((outer - r) / 0.05, 0, 1)
+    trail = np.clip((r - inner) / np.maximum(outer - inner, 1e-3), 0, 1) ** 1.4
+    # Subtle streaky energy bands along the arc
+    streaks = 0.80 + 0.20 * np.sin(r * 38.0 + ang * 4.0)
+    a = np.where((r <= outer) & (r >= inner), lead * trail * arc_env * streaks, 0.0)
+    core_edge = np.exp(-((r - (outer - 0.05)) / 0.035) ** 2) * arc_env
+    return white(np.clip(a * 1.15 + core_edge * 0.6, 0, 1))
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    for name, img in (("flame", flame()), ("smoke", smoke()), ("runes", runes()), ("circle", circle()), ("ring", ring())):
+    for name, img in (
+        ("flame", flame()),
+        ("smoke", smoke()),
+        ("runes", runes()),
+        ("circle", circle()),
+        ("ring", ring()),
+        ("star", star()),
+        ("petal", petal()),
+        ("shard", shard()),
+        ("slash", slash()),
+    ):
         path = os.path.join(OUT, name + ".png")
         img.save(path, optimize=True)
         print(path, img.size)

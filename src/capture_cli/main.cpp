@@ -505,9 +505,25 @@ int main(int argc, char **argv)
                 fs::copy_options::overwrite_existing, ec);
         }
 
-        // Pick middle timestamp of row 0 as the hero tile for the master overview sheet.
-        size_t hero_idx = std::min(req.times.size() / 2, res.tiles.size() - 1);
-        overview_tiles.push_back({ name, res.tiles[hero_idx].rgba });
+        // Pick the highest-coverage tile from row 0 as the hero frame for the master overview sheet
+        // (catches brief one-shot flashes at early times as well as settled looping effects).
+        if (!res.tiles.empty())
+        {
+            size_t hero_idx = 0;
+            float  best_cov = -1.f;
+            size_t row0_n = std::min(req.times.size(), res.tiles.size());
+            for (size_t k = 0; k < row0_n; k++)
+            {
+                pp::ImageStats st
+                    = pp::analyze_image(res.tiles[k].rgba, size, size, req.background);
+                if (st.coverage > best_cov)
+                {
+                    best_cov = st.coverage;
+                    hero_idx = k;
+                }
+            }
+            overview_tiles.push_back({ name, res.tiles[hero_idx].rgba });
+        }
 
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
                         .count();

@@ -1,0 +1,71 @@
+{
+  "title": "XP Orb Collect 2D",
+  "description": "Magnetic emerald-cyan XP orbs spiraling cleanly from the perimeter into a pulsing central pickup core.",
+  "category": "2D UI",
+  "scale": "S",
+  "tags": ["2d", "ui", "xp", "attractor", "vortex", "loop"],
+  "duration": 4,
+  "loop": true,
+  "step": 0.02,
+  "prerun": 1.4,
+  "flat": true,
+  "emitters": [
+    {
+      "name": "Homing XP Orbs",
+      "offset": [0, 210, 0],
+      "shape": "circle",
+      "radius": 180,
+      "surface": true,
+      "rate": 28,
+      "speed": [15, 45],
+      "spread": 180,
+      "life": [1.05, 1.35],
+      "size": [10, 16],
+      "sprite": "glow",
+      "color_min": [0.22, 1, 0.65, 1],
+      "color_max": [0.35, 0.9, 1, 1],
+      "intensity": 2.4,
+      "trail": {
+        "length": 11,
+        "min_distance": 4,
+        "width": {"smooth": true, "stops": [[0, 0.85], [1, 0.05]]},
+        "color": [[0, [0.7, 1, 0.85, 0.9]], [0.55, [0.2, 0.95, 0.65, 0.5]], [1, [0.1, 0.65, 0.9, 0]]]
+      },
+      "affectors": [
+        {"type": "attractor", "point": [0, 210, 0], "strength": 2400000, "min_distance": 38},
+        {"type": "vortex", "point": [0, 210, 0], "axis": [0, 0, 1], "strength": 360, "pull": 180, "min_distance": 55},
+        {"type": "limit_speed", "max": 360},
+        {"type": "size_ramp", "multiply": true, "ramp": [[0, 0.45], [0.25, 1.1], [0.85, 0.85], [1, 0.2]]},
+        {"type": "color_ramp", "multiply": true, "ramp": [[0, [1, 1, 1, 0]], [0.15, [1, 1, 1, 1]], [0.85, [1, 1, 1, 1]], [1, [1, 1, 1, 0]]]}
+      ]
+    },
+    {
+      "name": "Absorption Pulse",
+      "offset": [0, 210, 0],
+      "rate": 6,
+      "speed": [0, 0],
+      "life": [0.55, 0.55],
+      "size": [55, 65],
+      "sprite": "ring",
+      "intensity": 2.2,
+      "affectors": [
+        {"type": "size_ramp", "ramp": {"smooth": true, "stops": [[0, 22], [1, 96]]}},
+        {"type": "color_ramp", "ramp": [[0, [0.85, 1, 0.88, 0.95]], [0.5, [0.25, 1, 0.68, 0.65]], [1, [0.15, 0.8, 1, 0]]]}
+      ]
+    },
+    {
+      "name": "Core Glint",
+      "offset": [0, 210, 0],
+      "rate": 14,
+      "speed": [0, 0],
+      "life": [0.35, 0.45],
+      "size": [48, 68],
+      "rotation": [-35, 35],
+      "sprite": "star",
+      "intensity": 2.6,
+      "affectors": [
+        {"type": "color_ramp", "ramp": [[0, [0.85, 1, 0.92, 0]], [0.3, [0.55, 1, 0.8, 0.85]], [1, [0.2, 0.9, 1, 0]]]}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "title": "Coin Burst 2D",
+  "description": "Bouncy 2D arcade loot shower of spinning golden coins that pop bright sparkles when bouncing off the floor.",
+  "category": "2D UI",
+  "scale": "S",
+  "tags": ["2d", "ui", "coins", "loot", "on_collide"],
+  "duration": 1.8,
+  "loop": false,
+  "step": 0.02,
+  "flat": true,
+  "emitters": [
+    {
+      "name": "Golden Coins",
+      "offset": [0, 120, 0],
+      "rate": 0,
+      "bursts": [{"time": 0, "count": 28}, {"time": 0.12, "count": 14}],
+      "direction": [0, 1, 0],
+      "speed": [220, 420],
+      "spread": 42,
+      "life": [1.2, 1.7],
+      "size": [18, 26],
+      "rotation": [-180, 180],
+      "spin": [-540, 540],
+      "sprite": "bubble",
+      "color_min": [1, 0.72, 0.12, 1],
+      "color_max": [1, 0.94, 0.42, 1],
+      "intensity": 2.1,
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, -760, 0]},
+        {"type": "collide", "point": [0, 35, 0], "normal": [0, 1, 0], "bounce": 0.62, "friction": 0.18},
+        {"type": "color_ramp", "multiply": true, "ramp": [[0, [1, 1, 1, 1]], [0.8, [1, 1, 1, 1]], [1, [1, 0.8, 0.3, 0]]]}
+      ],
+      "on_collide": {
+        "duration": 0.35,
+        "emitters": [
+          {
+            "name": "Bounce Sparkle",
+            "rate": 0,
+            "bursts": [{"time": 0, "count": 4}],
+            "direction": [0, 1, 0],
+            "speed": [45, 110],
+            "spread": 75,
+            "life": [0.18, 0.32],
+            "size": [10, 18],
+            "sprite": "star",
+            "intensity": 2.4,
+            "affectors": [
+              {"type": "color_ramp", "ramp": [[0, [1, 0.98, 0.72, 1]], [1, [1, 0.65, 0.1, 0]]]}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Chest Pop Glow",
+      "offset": [0, 120, 0],
+      "rate": 0,
+      "bursts": [{"time": 0, "count": 1}],
+      "speed": [0, 0],
+      "life": [0.35, 0.35],
+      "size": [140, 140],
+      "texture": {"path": "../textures/star.png"},
+      "intensity": 2.5,
+      "affectors": [
+        {"type": "size_ramp", "multiply": true, "ramp": {"smooth": true, "stops": [[0, 0.4], [0.35, 1.3], [1, 0.7]]}},
+        {"type": "color_ramp", "ramp": [[0, [1, 0.96, 0.65, 1]], [1, [1, 0.6, 0.08, 0]]]}
+      ]
+    }
+  ]
+}

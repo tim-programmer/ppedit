@@ -1,0 +1,94 @@
+{
+  "title": "Arcane Shield",
+  "description": "Spherical translucent barrier of orbiting runes, energy bubbles, and pulsing meridian rings.",
+  "category": "Magic",
+  "scale": "M",
+  "tags": ["magic", "shield", "vortex", "runes", "loop"],
+  "duration": 5,
+  "loop": true,
+  "step": 0.025,
+  "prerun": 1.5,
+  "emitters": [
+    {
+      "name": "Barrier Core Orb",
+      "offset": [0, 125, 0],
+      "rate": 6,
+      "speed": [0, 0],
+      "life": [1.4, 1.6],
+      "size": [220, 232],
+      "sprite": "bubble",
+      "intensity": 1.55,
+      "affectors": [
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [0.35, 0.72, 1, 0]],
+            [0.35, [0.38, 0.76, 1, 0.24]],
+            [0.7, [0.58, 0.45, 1, 0.2]],
+            [1, [0.35, 0.72, 1, 0]]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Orbiting Runes",
+      "offset": [0, 125, 0],
+      "shape": "sphere",
+      "radius": 102,
+      "surface": true,
+      "rate": 24,
+      "speed": [0, 8],
+      "spread": 180,
+      "life": [1.8, 2.8],
+      "size": [18, 28],
+      "texture": {"path": "../textures/runes.png", "columns": 4, "rows": 2, "frames": "random"},
+      "intensity": 2.0,
+      "affectors": [
+        {"type": "vortex", "point": [0, 125, 0], "axis": [0, 1, 0], "strength": 160, "pull": 22, "min_distance": 90},
+        {"type": "limit_speed", "max": 95},
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [0.5, 0.88, 1, 0]],
+            [0.2, [0.55, 0.9, 1, 0.9]],
+            [0.8, [0.68, 0.48, 1, 0.85]],
+            [1, [0.45, 0.25, 1, 0]]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Meridian Halo Rings",
+      "offset": [0, 125, 0],
+      "rate": 2.5,
+      "speed": [0, 0],
+      "life": [1.2, 1.2],
+      "size": [210, 224],
+      "facing": "flat",
+      "sprite": "ring",
+      "intensity": 1.9,
+      "affectors": [
+        {"type": "size_ramp", "ramp": {"smooth": true, "stops": [[0, 150], [0.5, 225], [1, 150]]}},
+        {"type": "color_ramp", "ramp": [[0, [0.3, 0.85, 1, 0]], [0.4, [0.45, 0.85, 1, 0.65]], [1, [0.6, 0.4, 1, 0]]]}
+      ]
+    },
+    {
+      "name": "Shell Shimmer",
+      "offset": [0, 125, 0],
+      "shape": "sphere",
+      "radius": 106,
+      "surface": true,
+      "rate": 95,
+      "speed": [2, 12],
+      "spread": 180,
+      "life": [0.45, 0.95],
+      "size": [6, 14],
+      "sprite": "star",
+      "intensity": 2.2,
+      "affectors": [
+        {"type": "vortex", "point": [0, 125, 0], "axis": [0, 1, 0], "strength": 210, "pull": 30, "min_distance": 95},
+        {"type": "color_ramp", "ramp": [[0, [0.85, 0.96, 1, 0]], [0.3, [0.6, 0.92, 1, 0.95]], [1, [0.55, 0.35, 1, 0]]]}
+      ]
+    }
+  ]
+}

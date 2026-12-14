@@ -1,0 +1,136 @@
+{
+  "title": "Frost Nova",
+  "description": "Expanding glacial shockwave with faceted ice shards that burst into frost mist on floor collision.",
+  "category": "Combat",
+  "scale": "L",
+  "tags": ["ice", "frost", "combat", "on_collide", "shards"],
+  "duration": 1.8,
+  "loop": false,
+  "step": 0.025,
+  "emitters": [
+    {
+      "name": "Glacial Shockwave",
+      "offset": [0, 18, 0],
+      "rate": 0,
+      "bursts": [{"time": 0, "count": 1}, {"time": 0.08, "count": 1}],
+      "speed": [0, 0],
+      "life": [0.55, 0.65],
+      "size": [40, 40],
+      "facing": "flat",
+      "sprite": "ring",
+      "intensity": 2.2,
+      "affectors": [
+        {"type": "size_ramp", "ramp": {"smooth": true, "stops": [[0, 35], [0.5, 290], [1, 420]]}},
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [0.9, 0.98, 1, 0.95]],
+            [0.45, [0.35, 0.82, 1, 0.8]],
+            [1, [0.12, 0.45, 0.95, 0]]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Ice Shards",
+      "offset": [0, 35, 0],
+      "shape": "circle",
+      "radius": 24,
+      "along_normal": true,
+      "rate": 0,
+      "bursts": [{"time": 0.02, "count": 55}],
+      "direction": [0, 0.85, 0],
+      "speed": [200, 380],
+      "spread": 68,
+      "life": [0.75, 1.35],
+      "size": [14, 28],
+      "rotation": [-180, 180],
+      "spin": [-420, 420],
+      "texture": {"path": "../textures/shard.png", "columns": 2, "rows": 2, "frames": "random"},
+      "color_min": [0.68, 0.92, 1, 0.95],
+      "color_max": [0.95, 0.99, 1, 1],
+      "intensity": 1.6,
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, -520, 0]},
+        {"type": "drag", "amount": 0.7},
+        {"type": "collide", "point": [0, 0, 0], "normal": [0, 1, 0], "bounce": 0.35, "friction": 0.45},
+        {
+          "type": "color_ramp",
+          "multiply": true,
+          "ramp": [[0, [1, 1, 1, 1]], [0.7, [0.85, 0.96, 1, 0.9]], [1, [0.5, 0.85, 1, 0]]]
+        }
+      ],
+      "on_collide": {
+        "duration": 0.45,
+        "emitters": [
+          {
+            "name": "Impact Frost",
+            "rate": 0,
+            "bursts": [{"time": 0, "count": 5}],
+            "speed": [30, 85],
+            "spread": 75,
+            "life": [0.25, 0.42],
+            "size": [10, 20],
+            "sprite": "star",
+            "intensity": 1.8,
+            "affectors": [
+              {"type": "drag", "amount": 3},
+              {"type": "color_ramp", "ramp": [[0, [0.85, 0.97, 1, 0.9]], [1, [0.2, 0.7, 1, 0]]]}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Freezing Mist",
+      "offset": [0, 26, 0],
+      "shape": "circle",
+      "radius": 60,
+      "rate": 0,
+      "bursts": [{"time": 0.04, "count": 48}],
+      "direction": [0, 0.4, 0],
+      "speed": [90, 210],
+      "spread": 85,
+      "life": [0.8, 1.5],
+      "size": [45, 80],
+      "rotation": [-180, 180],
+      "spin": [-50, 50],
+      "sprite": "smoke",
+      "blend": "hybrid",
+      "intensity": 1.15,
+      "affectors": [
+        {"type": "drag", "amount": 2.4},
+        {"type": "turbulence", "strength": 45, "frequency": 0.02, "octaves": 2, "speed": 0.8},
+        {"type": "size_ramp", "multiply": true, "ramp": {"smooth": true, "stops": [[0, 0.55], [1, 1.75]]}},
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [0.75, 0.95, 1, 0]],
+            [0.2, [0.5, 0.82, 0.98, 0.48]],
+            [0.7, [0.25, 0.48, 0.72, 0.28]],
+            [1, [0.16, 0.3, 0.52, 0]]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Frost Sparkles",
+      "offset": [0, 45, 0],
+      "shape": "sphere",
+      "radius": 140,
+      "rate": 85,
+      "speed": [10, 45],
+      "spread": 180,
+      "life": [0.45, 0.9],
+      "size": [12, 26],
+      "rotation": [-45, 45],
+      "spin": [-60, 60],
+      "sprite": "star",
+      "intensity": 2.3,
+      "affectors": [
+        {"type": "turbulence", "strength": 30, "frequency": 0.025, "octaves": 2},
+        {"type": "color_ramp", "ramp": [[0, [0.95, 1, 1, 0]], [0.25, [0.72, 0.96, 1, 1]], [1, [0.25, 0.75, 1, 0]]]}
+      ]
+    }
+  ]
+}

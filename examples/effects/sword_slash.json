@@ -1,0 +1,118 @@
+{
+  "title": "Sword Slash",
+  "description": "High-speed cyan crescent blade arc with flat energy ribbon and velocity-stretched impact sparks.",
+  "category": "Combat",
+  "scale": "M",
+  "tags": ["combat", "melee", "slash", "hdr", "trail"],
+  "duration": 0.9,
+  "loop": false,
+  "step": 0.02,
+  "emitters": [
+    {
+      "name": "Blade Arc",
+      "offset": [0, 120, 0],
+      "rate": 0,
+      "bursts": [{"time": 0, "count": 1}],
+      "speed": [0, 0],
+      "life": [0.34, 0.34],
+      "size": [240, 240],
+      "facing": "flat",
+      "rotation": [-135, -135],
+      "spin": [560, 560],
+      "texture": {"path": "../textures/slash.png"},
+      "intensity": 2.4,
+      "affectors": [
+        {
+          "type": "size_ramp",
+          "multiply": true,
+          "ramp": {"smooth": true, "stops": [[0, 0.72], [0.35, 1.08], [1, 1.18]]}
+        },
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [0.95, 1, 1, 0]],
+            [0.14, [0.55, 0.95, 1, 1]],
+            [0.55, [0.15, 0.58, 1, 0.85]],
+            [1, [0.05, 0.2, 0.85, 0]]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Secondary Afterimage",
+      "offset": [0, 120, 0],
+      "start_delay": 0.05,
+      "rate": 0,
+      "bursts": [{"time": 0, "count": 1}],
+      "speed": [0, 0],
+      "life": [0.38, 0.38],
+      "size": [270, 270],
+      "facing": "flat",
+      "rotation": [-155, -155],
+      "spin": [500, 500],
+      "texture": {"path": "../textures/slash.png"},
+      "intensity": 1.6,
+      "affectors": [
+        {
+          "type": "color_ramp",
+          "ramp": [
+            [0, [0.35, 0.78, 1, 0]],
+            [0.2, [0.22, 0.55, 1, 0.7]],
+            [1, [0.12, 0.15, 0.7, 0]]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Blade Tip Ribbons",
+      "offset": [0, 120, 0],
+      "shape": "circle",
+      "radius": 102,
+      "surface": true,
+      "rate": 0,
+      "bursts": [{"time": 0, "count": 14}],
+      "speed": [80, 160],
+      "along_normal": true,
+      "spread": 25,
+      "life": [0.28, 0.48],
+      "size": [5, 9],
+      "sprite": "spark",
+      "intensity": 2.2,
+      "trail": {
+        "length": 10,
+        "min_distance": 5,
+        "flat": true,
+        "width": [[0, 1.2], [1, 0.05]],
+        "color": [[0, [0.85, 0.98, 1, 0.95]], [0.5, [0.2, 0.7, 1, 0.65]], [1, [0.1, 0.2, 0.9, 0]]]
+      },
+      "affectors": [
+        {"type": "vortex", "point": [0, 120, 0], "axis": [0, 1, 0], "strength": 1100, "pull": 120, "min_distance": 95},
+        {"type": "drag", "amount": 2.5},
+        {"type": "color_ramp", "ramp": [[0, [0.9, 1, 1, 1]], [0.6, [0.25, 0.78, 1, 0.8]], [1, [0.1, 0.3, 1, 0]]]}
+      ]
+    },
+    {
+      "name": "Impact Sparks",
+      "offset": [0, 120, 0],
+      "shape": "circle",
+      "radius": 95,
+      "surface": true,
+      "along_normal": true,
+      "rate": 0,
+      "bursts": [{"time": 0.04, "count": 65}],
+      "speed": [180, 420],
+      "spread": 38,
+      "life": [0.22, 0.55],
+      "size": [4, 9],
+      "facing": "velocity",
+      "stretch": 0.14,
+      "sprite": "spark",
+      "intensity": 2.5,
+      "affectors": [
+        {"type": "gravity", "acceleration": [0, -280, 0]},
+        {"type": "drag", "amount": 2.2},
+        {"type": "color_ramp", "ramp": [[0, [1, 1, 1, 1]], [0.35, [0.45, 0.92, 1, 0.95]], [1, [0.1, 0.35, 1, 0]]]}
+      ]
+    }
+  ]
+}
