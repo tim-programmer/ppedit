@@ -21,6 +21,9 @@
 #include <string>
 #include <vector>
 
+// A child that is not there, in `cond ? element : NO_CHILD`: GCC 13 does not take a bare nullptr.
+inline constexpr gp_node *NO_CHILD = nullptr;
+
 struct Editor
 {
     pp::ParticleSystemDef       def;     // the opened effect: what is edited and saved

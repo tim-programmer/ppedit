@@ -1428,7 +1428,7 @@ Element Editor::render(Ctx)
                                       }));
                   })
               .child(div().flex_1())
-              .child(banner_msg.empty() ? nullptr
+              .child(banner_msg.empty() ? NO_CHILD
                                         : text(banner_msg.c_str())
                                               .text_size(12)
                                               .text_color(banner_err ? RED : SUBTEXT));

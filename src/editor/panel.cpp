@@ -1744,7 +1744,7 @@ static void spawn_rows(Rows &rows, pp::EmitterDef *e, size_t index, float durati
                                          self.path.push_back({ index, Panel::Down::Sub::Child });
                                          self.select_emitter(cx, 0);
                                      })
-                           : nullptr));
+                           : NO_CHILD));
     bool deaths = !e->on_death.empty();
     rows.push_back(div()
             .flex_row()
@@ -1782,7 +1782,7 @@ static void spawn_rows(Rows &rows, pp::EmitterDef *e, size_t index, float durati
                                         self.path.push_back({ index, Panel::Down::Sub::Death });
                                         self.select_emitter(cx, 0);
                                     })
-                          : nullptr));
+                          : NO_CHILD));
     if (deaths)
     {
         rows.push_back(number("death inherit", &e->on_death_inherit, 0.05f, 0, 2));
@@ -1825,7 +1825,7 @@ static void spawn_rows(Rows &rows, pp::EmitterDef *e, size_t index, float durati
                                           self.path.push_back({ index, Panel::Down::Sub::Collide });
                                           self.select_emitter(cx, 0);
                                       })
-                            : nullptr));
+                            : NO_CHILD));
     if (collides)
     {
         rows.push_back(number("collide inherit", &e->on_collide_inherit, 0.05f, 0, 2));
@@ -2010,7 +2010,7 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e, size_t &selected)
                                                self.changed(cx);
                                            }
                                        })
-                                 : nullptr)
+                                 : NO_CHILD)
                     .child(n + 1 < e->affectors.size() ? small_button("v").on_click(
                                                              [e, n](Panel &self, Ctx cx)
                                                              {
@@ -2022,7 +2022,7 @@ static void affector_rows(Rows &rows, pp::EmitterDef *e, size_t &selected)
                                                                      self.changed(cx);
                                                                  }
                                                              })
-                                                       : nullptr)
+                                                       : NO_CHILD)
                     .child(small_button("x").on_click(
                         [e, n](Panel &self, Ctx cx)
                         {
@@ -2463,7 +2463,7 @@ void Panel::preview_rows(Rows &rows)
                                                    cx.raw(), self.mesh_input, "");
                                                self.show(true, "Cleared preview mesh", cx);
                                            })
-                                     : nullptr));
+                                     : NO_CHILD));
     rows.push_back(heading("Preview motion"));
     rows.push_back(
         text("Choose Still, Circle or Fly in the viewport HUD.").text_size(11).text_color(SUBTEXT));
